@@ -8,14 +8,27 @@ import '../shell/admin_shell.dart';
 import 'modules.dart';
 import 'session.dart';
 
+/// The first menu page this admin may open.
+String firstAllowedPath() {
+  for (final m in adminModules) {
+    if (AdminSession.instance.can(m.permission)) return m.path;
+  }
+  return '/dashboard';
+}
+
 final appRouter = GoRouter(
   initialLocation: '/dashboard',
   refreshListenable: AdminSession.instance,
   redirect: (context, state) {
-    final signedIn = AdminSession.instance.signedIn;
+    final s = AdminSession.instance;
+    final loc = state.uri.toString();
+    // Invite / reset links put the token in the address bar.
+    if (loc.contains('access_token') || loc.contains('error_description')) {
+      return '/login';
+    }
     final atLogin = state.uri.path == '/login';
-    if (!signedIn && !atLogin) return '/login';
-    if (signedIn && atLogin) return '/dashboard';
+    if (!s.signedIn) return atLogin ? null : '/login';
+    if (atLogin) return firstAllowedPath();
     return null;
   },
   routes: [
@@ -32,8 +45,11 @@ final appRouter = GoRouter(
         for (final m in adminModules)
           GoRoute(
             path: m.path,
-            redirect: (_, _) =>
-                AdminSession.instance.can(m.permission) ? null : '/dashboard',
+            redirect: (_, _) {
+              if (AdminSession.instance.can(m.permission)) return null;
+              final first = firstAllowedPath();
+              return first == m.path ? null : first;
+            },
             pageBuilder: (context, state) =>
                 NoTransitionPage(key: state.pageKey, child: m.builder(context)),
             routes: [

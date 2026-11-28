@@ -369,8 +369,9 @@ class AccountMenu extends StatelessWidget {
       tooltip: 'Account',
       onSelected: (v) {
         if (v == 'logout') {
-          AdminSession.instance.signOut();
-          context.go('/login');
+          AdminSession.instance.signOut().then((_) {
+            if (context.mounted) context.go('/login');
+          });
         }
       },
       itemBuilder: (_) => const [

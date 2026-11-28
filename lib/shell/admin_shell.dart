@@ -37,6 +37,16 @@ class _AdminShellState extends State<AdminShell> {
       ],
     );
 
+    // Every pointer or key event counts as activity for the idle timeout.
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (_) => AdminSession.instance.touch(),
+      onPointerSignal: (_) => AdminSession.instance.touch(),
+      child: _frame(size, content),
+    );
+  }
+
+  Widget _frame(ScreenSize size, Widget content) {
     if (size == ScreenSize.phone) {
       return Scaffold(
         key: _scaffoldKey,

@@ -1,6 +1,8 @@
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/session.dart';
+import '../../data/live/admin_repo.dart';
 import '../../theme/app_colors.dart';
 import '../../widgets/avatar.dart';
 import '../../widgets/kit.dart';
@@ -9,10 +11,10 @@ import '../../widgets/table.dart';
 import '../../widgets/ui.dart';
 import '../users/user_widgets.dart' show toast;
 
-/// Roles & Permissions (approved design): the client's role set (Super
-/// Administrator, Administrator and the specialised roles), a permission
-/// matrix per role, admin accounts, and Super Admin promotion requests that
-/// need two other Super Admins to approve.
+/// Roles & Permissions (live): roles and their permissions, admin accounts
+/// (invite, change role, disable, reset authenticator) and the Super Admin
+/// requests tab. Every change needs a reason and is written to the audit
+/// log by the server; the server also re-checks every permission.
 class RolesPage extends StatefulWidget {
   const RolesPage({super.key});
 
@@ -20,358 +22,340 @@ class RolesPage extends StatefulWidget {
   State<RolesPage> createState() => _RolesPageState();
 }
 
-class _Role {
-  const _Role(
-    this.name,
-    this.description,
-    this.users,
-    this.icon,
-    this.color, {
-    this.system = false,
-    this.active = true,
-    this.noFinance = false,
-  });
+(IconData, Color) _roleLook(String key) => switch (key) {
+  'super_admin' => (Icons.shield_rounded, AppColors.brand),
+  'administrator' => (Icons.admin_panel_settings_outlined, AppColors.info),
+  'user_management' => (Icons.manage_accounts_outlined, AppColors.teal),
+  'customer_support' => (Icons.headset_mic_outlined, AppColors.warning),
+  'investigation' => (Icons.manage_search_rounded, const Color(0xFF7C3AED)),
+  'finance' => (Icons.account_balance_outlined, AppColors.success),
+  'gift_card' => (Icons.card_giftcard_rounded, AppColors.pink),
+  'kyc' => (Icons.verified_user_outlined, AppColors.danger),
+  'technical' => (Icons.dns_outlined, AppColors.info),
+  'compliance' => (Icons.gavel_rounded, AppColors.warning),
+  'read_only' => (Icons.visibility_outlined, AppColors.grey),
+  _ => (Icons.badge_outlined, AppColors.brand),
+};
 
-  final String name;
-  final String description;
-  final int users;
-  final IconData icon;
-  final Color color;
-  final bool system;
-  final bool active;
+Color _groupColor(String g) => switch (g) {
+  'User Management' => AppColors.brand,
+  'Transactions' => AppColors.info,
+  'Financial' => AppColors.success,
+  'Content Management' => AppColors.warning,
+  'System Settings' => AppColors.pink,
+  _ => AppColors.teal,
+};
 
-  /// Never sees company-wide financial figures.
-  final bool noFinance;
+String _ago(DateTime? t) {
+  if (t == null) return 'Never';
+  final d = DateTime.now().difference(t);
+  if (d.inMinutes < 5) return 'Online';
+  if (d.inMinutes < 60) return '${d.inMinutes}m ago';
+  if (d.inHours < 24) return '${d.inHours}h ago';
+  if (d.inDays == 1) return 'Yesterday';
+  return '${d.inDays}d ago';
 }
 
-const _roles = [
-  _Role(
-    'Super Administrator',
-    'Full control. Changes to Super Admins need two approvals.',
-    2,
-    Icons.shield_rounded,
-    AppColors.brand,
-    system: true,
-  ),
-  _Role(
-    'Administrator',
-    'Only the sections assigned by a Super Admin',
-    5,
-    Icons.admin_panel_settings_outlined,
-    AppColors.info,
-    system: true,
-    noFinance: true,
-  ),
-  _Role(
-    'User Management',
-    'Users, search, account info and restrictions',
-    4,
-    Icons.manage_accounts_outlined,
-    AppColors.teal,
-    noFinance: true,
-  ),
-  _Role(
-    'Customer Support',
-    'Complaints, tickets and status updates',
-    12,
-    Icons.headset_mic_outlined,
-    AppColors.warning,
-    noFinance: true,
-  ),
-  _Role(
-    'Investigation',
-    'User transactions, devices, tracing and notes',
-    3,
-    Icons.manage_search_rounded,
-    Color(0xFF7C3AED),
-    noFinance: true,
-  ),
-  _Role(
-    'Finance',
-    'Financial reports, providers and reconciliation',
-    4,
-    Icons.account_balance_outlined,
-    AppColors.success,
-  ),
-  _Role(
-    'Gift Card',
-    'Gift card purchases, loading and complaints',
-    2,
-    Icons.card_giftcard_rounded,
-    AppColors.pink,
-    noFinance: true,
-  ),
-  _Role(
-    'KYC & Verification',
-    'Review, approve or reject verifications',
-    6,
-    Icons.verified_user_outlined,
-    AppColors.danger,
-    noFinance: true,
-  ),
-  _Role(
-    'Technical',
-    'System health, API connections and errors',
-    2,
-    Icons.dns_outlined,
-    AppColors.info,
-    noFinance: true,
-  ),
-  _Role(
-    'Compliance',
-    'Compliance cases, legal holds and retention',
-    2,
-    Icons.gavel_rounded,
-    AppColors.warning,
-    noFinance: true,
-  ),
-  _Role(
-    'Read-Only',
-    'Views permitted sections only, changes nothing',
-    7,
-    Icons.visibility_outlined,
-    AppColors.grey,
-    system: true,
-    active: false,
-    noFinance: true,
-  ),
-];
-
-/// Permission groups shown in the role editor (key, label, permissions).
-const _permissionGroups = [
-  (
-    'User Management',
-    AppColors.brand,
-    [
-      'View users',
-      'Search users',
-      'View user profiles',
-      'Restrict accounts',
-      'Suspend accounts',
-      'Block accounts',
-      'Flag for investigation',
-      'Approve name changes',
-      'View devices & logins',
-      'Add investigation notes',
-      'View investigation records',
-      'Export user lists',
-    ],
-  ),
-  (
-    'Transactions',
-    AppColors.info,
-    [
-      'View individual transactions',
-      'Transaction Trace',
-      'Restrict wallets',
-      'Request wallet adjustment',
-      'Approve wallet adjustment',
-      'Confirm bank deposits',
-      'View cards',
-      'View airtime & data',
-      'View gift cards',
-      'View unloaded gift cards',
-    ],
-  ),
-  (
-    'Financial',
-    AppColors.success,
-    [
-      'View company deposits',
-      'View finance overview',
-      'View funds flow',
-      'Run reconciliation',
-      'View providers',
-      'Record provider funding',
-      'View annual reports',
-      'Change fees & limits',
-    ],
-  ),
-  (
-    'Content Management',
-    AppColors.warning,
-    [
-      'Review reported content',
-      'Remove content',
-      'Handle disputes',
-      'Handle support tickets',
-      'Send notifications',
-      'Manage templates',
-    ],
-  ),
-  (
-    'System Settings',
-    AppColors.pink,
-    [
-      'View settings',
-      'Change general settings',
-      'Change security settings',
-      'Manage countries',
-      'Manage integrations',
-      'Maintenance mode',
-      'Legal holds & retention',
-    ],
-  ),
-  (
-    'Reports & Analytics',
-    AppColors.teal,
-    [
-      'View dashboard',
-      'View reports',
-      'Export reports',
-      'View audit logs',
-      'Export audit logs',
-    ],
-  ),
-];
-
 class _RolesPageState extends State<RolesPage> {
+  final _repo = AdminRepo.instance;
+  AdminSession get _me => AdminSession.instance;
+
   int _tab = 0;
   String _q = '';
+  bool _loading = true;
+  String? _error;
+  List<AdminRole> _roles = [];
+  List<Perm> _perms = [];
+  List<AdminAccount> _admins = [];
 
-  Future<void> _editRole(_Role? role) async {
-    final name = TextEditingController(text: role?.name ?? '');
-    final selected = <String>{
-      if (role != null)
-        for (final g in _permissionGroups)
-          for (final (i, p) in g.$3.indexed)
-            if (role.name == 'Super Administrator' ||
-                (g.$1 == 'Financial' ? !role.noFinance : i.isEven))
-              p,
-    };
-    final superRole = role?.name == 'Super Administrator';
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, set) => AlertDialog(
-          title: Text(
-            role == null ? 'Create role' : 'Edit ${role.name}',
-            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
-          ),
-          content: SizedBox(
-            width: 640,
-            height: 520,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                FieldBlock(
-                  'Role name',
-                  TextField(
-                    controller: name,
-                    enabled: role?.system != true,
-                    style: const TextStyle(fontSize: 13),
-                    decoration: fieldDecoration('e.g. Night Support'),
-                  ),
-                ),
-                if (superRole)
-                  const Padding(
-                    padding: EdgeInsets.only(bottom: 10),
-                    child: SampleNote(
-                      'Super Administrator permissions cannot be edited. '
-                      'Changes to Super Admins go through dual approval.',
-                    ),
-                  ),
-                Expanded(
-                  child: ListView(
-                    children: [
-                      for (final g in _permissionGroups) ...[
-                        Padding(
-                          padding: const EdgeInsets.only(top: 8, bottom: 4),
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 10,
-                                height: 10,
-                                decoration: BoxDecoration(
-                                  color: g.$2,
-                                  borderRadius: BorderRadius.circular(3),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                g.$1,
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              if (g.$1 == 'Financial') ...[
-                                const SizedBox(width: 8),
-                                const TintTag(
-                                  'Super Admin approval',
-                                  AppColors.warning,
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 2,
-                          children: [
-                            for (final p in g.$3)
-                              SizedBox(
-                                width: 290,
-                                child: CheckboxListTile(
-                                  dense: true,
-                                  contentPadding: EdgeInsets.zero,
-                                  controlAffinity:
-                                      ListTileControlAffinity.leading,
-                                  activeColor: AppColors.brand,
-                                  value: selected.contains(p),
-                                  onChanged: superRole
-                                      ? null
-                                      : (v) => set(
-                                          () => v == true
-                                              ? selected.add(p)
-                                              : selected.remove(p),
-                                        ),
-                                  title: Text(
-                                    p,
-                                    style: const TextStyle(fontSize: 12.5),
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            OutlineButtonBox(
-              label: 'Cancel',
-              onTap: () => Navigator.pop(ctx, false),
-            ),
-            if (!superRole)
-              PrimaryButton(
-                label: role == null ? 'Create role' : 'Save changes',
-                onTap: () {
-                  if (name.text.trim().isNotEmpty) Navigator.pop(ctx, true);
-                },
-              ),
-          ],
-        ),
-      ),
-    );
-    if (ok == true && mounted) {
-      toast(context, role == null ? 'Role created' : 'Permissions updated');
+  static const _tabs = ['Roles', 'Admin Accounts', 'Super Admin Requests'];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final roles = await _repo.roles();
+      final perms = await _repo.permissions();
+      final admins = _me.can('admins.view')
+          ? await _repo.admins()
+          : <AdminAccount>[];
+      if (!mounted) return;
+      setState(() {
+        _roles = roles;
+        _perms = perms;
+        _admins = admins;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = friendlyError(e);
+        _loading = false;
+      });
     }
   }
 
-  Future<void> _newAdmin() async {
+  Future<void> _do(Future<void> Function() job, String done) async {
+    try {
+      await job();
+      if (!mounted) return;
+      toast(context, done);
+      _load();
+    } catch (e) {
+      if (mounted) toast(context, friendlyError(e));
+    }
+  }
+
+  // ── Role editor ────────────────────────────────────────────────────────────
+
+  Future<void> _editRole(AdminRole? role) async {
+    final canEdit = _me.can('roles.manage') && role?.isSuper != true;
+    final name = TextEditingController(text: role?.name ?? '');
+    final desc = TextEditingController(text: role?.description ?? '');
+    final reason = TextEditingController();
+    final selected = <String>{...?role?.permissions};
+    final groups = <String, List<Perm>>{};
+    for (final p in _perms) {
+      groups.putIfAbsent(p.group, () => []).add(p);
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) {
+          final valid =
+              name.text.trim().length >= 3 && reason.text.trim().length >= 10;
+          return AlertDialog(
+            title: Text(
+              role == null
+                  ? 'Create role'
+                  : (canEdit ? 'Edit ${role.name}' : role.name),
+              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+            ),
+            content: SizedBox(
+              width: 660,
+              height: 560,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FieldBlock(
+                          'Role name',
+                          TextField(
+                            controller: name,
+                            enabled: canEdit && role?.isSystem != true,
+                            onChanged: (_) => set(() {}),
+                            style: const TextStyle(fontSize: 13),
+                            decoration: fieldDecoration('e.g. Night Support'),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: FieldBlock(
+                          'Description',
+                          TextField(
+                            controller: desc,
+                            enabled: canEdit,
+                            style: const TextStyle(fontSize: 13),
+                            decoration: fieldDecoration('What this role does'),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (role?.isSuper == true)
+                    const Padding(
+                      padding: EdgeInsets.only(bottom: 10),
+                      child: SampleNote(
+                        'Super Administrators have every permission. Changes '
+                        'to Super Admins go through dual approval.',
+                      ),
+                    )
+                  else if (!_me.isSuper)
+                    const Padding(
+                      padding: EdgeInsets.only(bottom: 10),
+                      child: SampleNote(
+                        'Only a Super Admin can grant company finances or '
+                        'admin-management permissions.',
+                      ),
+                    ),
+                  Expanded(
+                    child: ListView(
+                      children: [
+                        for (final g in groups.entries) ...[
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8, bottom: 4),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 10,
+                                  height: 10,
+                                  decoration: BoxDecoration(
+                                    color: _groupColor(g.key),
+                                    borderRadius: BorderRadius.circular(3),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  g.key,
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  '${g.value.where((p) => selected.contains(p.key)).length}/${g.value.length}',
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    color: AppColors.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Wrap(
+                            spacing: 6,
+                            children: [
+                              for (final p in g.value)
+                                SizedBox(
+                                  width: 300,
+                                  child: CheckboxListTile(
+                                    dense: true,
+                                    contentPadding: EdgeInsets.zero,
+                                    controlAffinity:
+                                        ListTileControlAffinity.leading,
+                                    activeColor: AppColors.brand,
+                                    value:
+                                        role?.isSuper == true ||
+                                        selected.contains(p.key),
+                                    onChanged: canEdit
+                                        ? (v) => set(
+                                            () => v == true
+                                                ? selected.add(p.key)
+                                                : selected.remove(p.key),
+                                          )
+                                        : null,
+                                    title: Row(
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            p.label,
+                                            style: const TextStyle(
+                                              fontSize: 12.5,
+                                            ),
+                                          ),
+                                        ),
+                                        if (p.sensitive) ...[
+                                          const SizedBox(width: 4),
+                                          const Tooltip(
+                                            message: 'Sensitive',
+                                            child: Icon(
+                                              Icons.lock_outline_rounded,
+                                              size: 12,
+                                              color: AppColors.warning,
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  if (canEdit) ...[
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: reason,
+                      onChanged: (_) => set(() {}),
+                      style: const TextStyle(fontSize: 13),
+                      decoration: fieldDecoration(
+                        'Reason for this change (required, 10+ characters)',
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              OutlineButtonBox(
+                label: canEdit ? 'Cancel' : 'Close',
+                onTap: () => Navigator.pop(ctx, false),
+              ),
+              if (canEdit)
+                Opacity(
+                  opacity: valid ? 1 : 0.5,
+                  child: PrimaryButton(
+                    label: role == null ? 'Create role' : 'Save changes',
+                    onTap: valid ? () => Navigator.pop(ctx, true) : null,
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+    if (ok != true) return;
+    await _do(
+      () => _repo.saveRole(
+        id: role?.id,
+        name: name.text.trim(),
+        description: desc.text.trim(),
+        permissions: selected,
+        reason: reason.text.trim(),
+      ),
+      role == null ? 'Role created' : 'Permissions updated',
+    );
+  }
+
+  // ── Admin accounts ─────────────────────────────────────────────────────────
+
+  Widget _roleDropdown(
+    List<AdminRole> options,
+    String value,
+    ValueChanged<String> onChanged,
+  ) {
+    return DropdownButtonFormField<String>(
+      initialValue: value,
+      isDense: true,
+      decoration: fieldDecoration(''),
+      style: const TextStyle(fontSize: 13, color: AppColors.text),
+      items: [
+        for (final r in options)
+          DropdownMenuItem(value: r.id, child: Text(r.name)),
+      ],
+      onChanged: (v) {
+        if (v != null) onChanged(v);
+      },
+    );
+  }
+
+  Future<void> _invite() async {
     final name = TextEditingController();
     final email = TextEditingController();
-    var role = 'Customer Support';
+    final options = _roles.where((r) => !r.isSuper && r.active).toList();
+    if (options.isEmpty) return;
+    var roleId = options.first.id;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, set) => AlertDialog(
           title: const Text(
-            'Create administrator',
+            'Invite administrator',
             style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
           ),
           content: SizedBox(
@@ -398,19 +382,13 @@ class _RolesPageState extends State<RolesPage> {
                 ),
                 FieldBlock(
                   'Role',
-                  DropField(
-                    value: role,
-                    options: [
-                      for (final r in _roles)
-                        if (r.name != 'Super Administrator') r.name,
-                    ],
-                    onChanged: (v) => set(() => role = v),
-                  ),
+                  _roleDropdown(options, roleId, (v) => set(() => roleId = v)),
                 ),
                 const SampleNote(
-                  'They get an invite email, set a password and must enrol '
-                  'an authenticator app before first sign-in. Super Admin '
-                  'can never be given here: use a promotion request.',
+                  'They get an email to set a password, then must set up an '
+                  'authenticator app at their first sign-in. Use a work email '
+                  'that is not already a SchatzApp user account. Super Admin '
+                  'is never given here.',
                 ),
               ],
             ),
@@ -421,9 +399,9 @@ class _RolesPageState extends State<RolesPage> {
               onTap: () => Navigator.pop(ctx, false),
             ),
             PrimaryButton(
-              label: 'Send invite',
+              label: 'Continue',
               onTap: () {
-                if (name.text.trim().isNotEmpty && email.text.contains('@')) {
+                if (name.text.trim().length >= 3 && email.text.contains('@')) {
                   Navigator.pop(ctx, true);
                 }
               },
@@ -432,53 +410,119 @@ class _RolesPageState extends State<RolesPage> {
         ),
       ),
     );
-    if (ok == true && mounted) toast(context, 'Invite sent');
-  }
-
-  Future<void> _requestPromotion(String who) async {
+    if (ok != true || !mounted) return;
     final reason = await askReason(
       context,
-      title: 'Request Super Admin promotion',
-      message:
-          '$who will become a Super Administrator only after two other '
-          'Super Admins approve with their password and authenticator code. '
-          'The request expires in 48 hours.',
-      confirm: 'Continue',
+      title: 'Why does ${name.text.trim()} need admin access?',
+      message: 'This is saved with the invite in the audit log.',
+      confirm: 'Send invite',
     );
-    if (reason == null || !mounted) return;
-    final ok = await askSecurity(
-      context,
-      title: 'Verify it is you',
-      message:
-          'Your password and authenticator code are needed to create '
-          'the request.',
+    if (reason == null) return;
+    await _do(
+      () => _repo.invite(
+        email: email.text.trim(),
+        name: name.text.trim(),
+        roleId: roleId,
+        reason: reason,
+      ),
+      'Invite sent to ${email.text.trim()}',
     );
-    if (ok && mounted) {
-      toast(context, 'Promotion request sent to all Super Admins');
+  }
+
+  Future<void> _adminAction(AdminAccount a, String v) async {
+    switch (v) {
+      case 'role':
+        final options = _roles
+            .where((r) => !r.isSuper && r.active && r.id != a.roleId)
+            .toList();
+        if (options.isEmpty) return;
+        var to = options.first.id;
+        final r = await askReason(
+          context,
+          title: 'Change role',
+          message: '${a.name} is ${a.roleName}.',
+          confirm: 'Change role',
+          extra: [
+            StatefulBuilder(
+              builder: (ctx, set) => FieldBlock(
+                'New role',
+                _roleDropdown(options, to, (x) => set(() => to = x)),
+              ),
+            ),
+          ],
+        );
+        if (r != null) {
+          await _do(() => _repo.changeRole(a.userId, to, r), 'Role changed');
+        }
+      case 'disable' || 'enable':
+        final r = await askReason(
+          context,
+          title: v == 'disable' ? 'Disable admin account' : 'Enable account',
+          message: v == 'disable'
+              ? '${a.name} will not be able to use the admin panel.'
+              : '${a.name} can sign in again.',
+          confirm: v == 'disable' ? 'Disable' : 'Enable',
+          danger: v == 'disable',
+        );
+        if (r != null) {
+          await _do(
+            () => _repo.setStatus(
+              a.userId,
+              v == 'disable' ? 'disabled' : 'active',
+              r,
+            ),
+            v == 'disable' ? 'Account disabled' : 'Account enabled',
+          );
+        }
+      case 'reset':
+        final r = await askReason(
+          context,
+          title: 'Reset authenticator',
+          message:
+              '${a.name} must set up a new authenticator at the next '
+              'sign-in. Only do this after confirming who they are.',
+          confirm: 'Reset',
+          danger: true,
+        );
+        if (r != null) {
+          await _do(() => _repo.resetMfa(a.userId, r), 'Authenticator reset');
+        }
+      case 'resend':
+        await _do(() => _repo.resendInvite(a.userId), 'Invite sent again');
+      case 'promote':
+        toast(
+          context,
+          'Super Admin promotion with dual approval goes live in backend '
+          'Phase 6.',
+        );
     }
   }
 
+  // ── Build ──────────────────────────────────────────────────────────────────
+
   @override
   Widget build(BuildContext context) {
+    final supers = _admins.where((a) => a.isSuper).length;
+    final groups = <String>{for (final p in _perms) p.group};
     return PageBody(
       children: [
-        const TileGrid(
+        TileGrid(
           minTileWidth: 220,
           maxColumns: 4,
           gap: 18,
-          allowedColumns: [1, 2, 4],
+          allowedColumns: const [1, 2, 4],
           children: [
             StatCard(
               label: 'Total Roles',
-              value: '11',
-              change: '3 system roles',
+              value: _loading ? '—' : '${_roles.length}',
+              change: '${_roles.where((r) => r.isSystem).length} system roles',
               icon: Icons.shield_outlined,
               color: AppColors.brand,
               background: AppColors.brandSoft,
             ),
             StatCard(
               label: 'Active Roles',
-              value: '10',
+              value: _loading ? '—' : '${_roles.where((r) => r.active).length}',
               change: 'currently active',
               icon: Icons.person_outline_rounded,
               color: AppColors.success,
@@ -486,7 +530,7 @@ class _RolesPageState extends State<RolesPage> {
             ),
             StatCard(
               label: 'Total Permissions',
-              value: '48',
+              value: _loading ? '—' : '${_perms.length}',
               change: 'system permissions',
               icon: Icons.key_outlined,
               color: AppColors.warning,
@@ -494,8 +538,8 @@ class _RolesPageState extends State<RolesPage> {
             ),
             StatCard(
               label: 'Admin Accounts',
-              value: '49',
-              change: '2 Super Admins',
+              value: _loading ? '—' : '${_admins.length}',
+              change: '$supers Super Admins',
               icon: Icons.badge_outlined,
               color: AppColors.info,
               background: AppColors.infoSoft,
@@ -504,25 +548,55 @@ class _RolesPageState extends State<RolesPage> {
         ),
         const SizedBox(height: 18),
         MainSideLayout(
-          main: switch (_tab) {
-            1 => _admins(),
-            2 => _requests(),
-            _ => _rolesTable(),
-          },
+          main: _loading
+              ? const AppCard(
+                  child: SizedBox(
+                    height: 260,
+                    child: Center(
+                      child: CircularProgressIndicator(color: AppColors.brand),
+                    ),
+                  ),
+                )
+              : _error != null
+              ? AppCard(
+                  child: Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Column(
+                      children: [
+                        Text(
+                          _error!,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(color: AppColors.danger),
+                        ),
+                        const SizedBox(height: 12),
+                        OutlineButtonBox(
+                          label: 'Try again',
+                          icon: Icons.refresh_rounded,
+                          onTap: _load,
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              : switch (_tab) {
+                  1 => _adminsTable(),
+                  2 => _requests(),
+                  _ => _rolesTable(),
+                },
           side: SideStack(
             children: [
-              const DonutCard(
+              DonutCard(
                 title: 'Permissions Overview',
                 subtitle: 'System permission categories',
-                centerTop: '48',
+                centerTop: '${_perms.length}',
                 centerBottom: 'Total',
                 items: [
-                  ('User Management', 12, AppColors.brand),
-                  ('Transactions', 10, AppColors.info),
-                  ('Financial', 8, AppColors.success),
-                  ('Content Management', 6, AppColors.warning),
-                  ('System Settings', 7, AppColors.pink),
-                  ('Reports & Analytics', 5, AppColors.teal),
+                  for (final g in groups)
+                    (
+                      g,
+                      _perms.where((p) => p.group == g).length.toDouble(),
+                      _groupColor(g),
+                    ),
                 ],
               ),
               const SizedBox(height: 18),
@@ -531,41 +605,48 @@ class _RolesPageState extends State<RolesPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const CardHeader(title: 'Recent Changes'),
-                    const SizedBox(height: 6),
-                    for (final c in const [
-                      ('New role "Night Support" created', '2h ago'),
-                      ('Permissions updated for Finance', '5h ago'),
-                      ('Role "Read-Only" deactivated', '1d ago'),
-                      ('Michael Uche moved to Investigation', '2d ago'),
+                    const CardHeader(
+                      title: 'How access works',
+                      subtitle: 'Enforced by the server, not the menu',
+                    ),
+                    const SizedBox(height: 8),
+                    for (final t in const [
+                      'Every admin signs in with a password and an '
+                          'authenticator code.',
+                      'Company finances are hidden unless a Super Admin '
+                          'grants them.',
+                      'Super Admin is only given through dual approval.',
+                      'Every change needs a reason and is written to the '
+                          'audit log.',
                     ])
                       Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 7),
+                        padding: const EdgeInsets.symmetric(vertical: 4),
                         child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const TintIcon(
-                              Icons.tune_rounded,
-                              AppColors.brand,
-                              size: 30,
+                            const Icon(
+                              Icons.check_circle_outline_rounded,
+                              size: 15,
+                              color: AppColors.success,
                             ),
-                            const SizedBox(width: 10),
-                            Expanded(child: TwoLine(c.$1, 'by Kesta Wealth')),
-                            Text(
-                              c.$2,
-                              style: const TextStyle(
-                                fontSize: 10.5,
-                                color: AppColors.textMuted,
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                t,
+                                style: const TextStyle(fontSize: 12),
                               ),
                             ),
                           ],
                         ),
                       ),
-                    const SizedBox(height: 8),
-                    OutlineButtonBox(
-                      label: 'View Audit Logs',
-                      icon: Icons.assignment_outlined,
-                      onTap: () => context.go('/audit-logs'),
-                    ),
+                    if (_me.can('audit.view')) ...[
+                      const SizedBox(height: 10),
+                      OutlineButtonBox(
+                        label: 'View Audit Logs',
+                        icon: Icons.assignment_outlined,
+                        onTap: () => context.go('/audit-logs'),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -576,22 +657,22 @@ class _RolesPageState extends State<RolesPage> {
     );
   }
 
-  static const _tabs = ['Roles', 'Admin Accounts', 'Super Admin Requests (1)'];
-
   Widget _rolesTable() {
     final rows = _roles
         .where((r) => _q.isEmpty || r.name.toLowerCase().contains(_q))
         .toList();
+    final manage = _me.can('roles.manage');
     return TableCard(
       tabs: _tabs,
       tab: _tab,
       onTab: (i) => setState(() => _tab = i),
       toolbar: [
-        PrimaryButton(
-          label: 'Create Role',
-          icon: Icons.add,
-          onTap: () => _editRole(null),
-        ),
+        if (manage)
+          PrimaryButton(
+            label: 'Create Role',
+            icon: Icons.add,
+            onTap: () => _editRole(null),
+          ),
       ],
       filters: [
         SearchBox(
@@ -603,11 +684,12 @@ class _RolesPageState extends State<RolesPage> {
       checkbox: false,
       cols: const [
         Col('Role Name', 24),
-        Col('Description', 26),
-        Col('Users', 7),
-        Col('Company finances', 12),
+        Col('Description', 24),
+        Col('Admins', 7),
+        Col('Permissions', 9),
+        Col('Company finances', 11),
         Col('Status', 9),
-        Col('Actions', 10, align: TextAlign.center),
+        Col('Actions', 9, align: TextAlign.center),
       ],
       onRowTap: (i) => _editRole(rows[i]),
       rows: [
@@ -615,7 +697,7 @@ class _RolesPageState extends State<RolesPage> {
           [
             Row(
               children: [
-                TintIcon(r.icon, r.color, size: 34),
+                TintIcon(_roleLook(r.key).$1, _roleLook(r.key).$2, size: 34),
                 const SizedBox(width: 10),
                 Flexible(
                   child: Text(
@@ -629,8 +711,8 @@ class _RolesPageState extends State<RolesPage> {
                 ),
                 const SizedBox(width: 6),
                 TintTag(
-                  r.system ? 'System' : 'Custom',
-                  r.system ? AppColors.brand : AppColors.warning,
+                  r.isSystem ? 'System' : 'Custom',
+                  r.isSystem ? AppColors.brand : AppColors.warning,
                 ),
               ],
             ),
@@ -640,20 +722,14 @@ class _RolesPageState extends State<RolesPage> {
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontSize: 11.5),
             ),
-            Row(
-              children: [
-                const Icon(
-                  Icons.person_outline_rounded,
-                  size: 15,
-                  color: AppColors.textSecondary,
-                ),
-                const SizedBox(width: 4),
-                Text('${r.users}', style: const TextStyle(fontSize: 12)),
-              ],
+            Text('${r.users}', style: const TextStyle(fontSize: 12)),
+            Text(
+              r.isSuper ? 'All' : '${r.permissions.length}',
+              style: const TextStyle(fontSize: 12),
             ),
-            r.noFinance
-                ? const TintTag('Hidden', AppColors.grey)
-                : const TintTag('Allowed', AppColors.success),
+            r.finance
+                ? const TintTag('Allowed', AppColors.success)
+                : const TintTag('Hidden', AppColors.grey),
             StatusChip(
               r.active ? 'Active' : 'Inactive',
               kind: r.active ? ChipKind.success : ChipKind.neutral,
@@ -662,34 +738,33 @@ class _RolesPageState extends State<RolesPage> {
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 SquareIconButton(
-                  icon: Icons.edit_outlined,
-                  tooltip: 'Edit permissions',
+                  icon: manage && !r.isSuper
+                      ? Icons.edit_outlined
+                      : Icons.visibility_outlined,
+                  tooltip: 'Permissions',
                   onTap: () => _editRole(r),
                 ),
-                const SizedBox(width: 6),
-                RowMenu(
-                  items: [
-                    ('users', 'View members', false),
-                    if (!r.system) ('dup', 'Duplicate', false),
-                    if (!r.system && r.users == 0)
-                      ('delete', 'Delete role', true),
-                    if (r.name != 'Super Administrator')
+                if (manage && !r.isSuper) ...[
+                  const SizedBox(width: 6),
+                  RowMenu(
+                    items: [
                       (
                         'toggle',
                         r.active ? 'Deactivate' : 'Activate',
                         r.active,
                       ),
-                  ],
-                  onSelected: (v) => v == 'users'
-                      ? setState(() => _tab = 1)
-                      : toast(context, 'Done'),
-                ),
+                      if (!r.isSystem && r.users == 0)
+                        ('delete', 'Delete role', true),
+                    ],
+                    onSelected: (v) => _roleAction(r, v),
+                  ),
+                ],
               ],
             ),
           ],
       ],
       narrowRow: (i) => NarrowRow(
-        leading: TintIcon(rows[i].icon, rows[i].color),
+        leading: TintIcon(_roleLook(rows[i].key).$1, _roleLook(rows[i].key).$2),
         title: rows[i].name,
         subtitle: '${rows[i].users} admins',
         trailing: StatusChip(
@@ -700,246 +775,140 @@ class _RolesPageState extends State<RolesPage> {
       footerNote:
           'Permissions are enforced by the server. Hiding a menu item is '
           'never the only protection.',
-      pageInfo: 'Showing 1 to ${rows.length} of ${_roles.length} roles',
     );
   }
 
-  Widget _admins() {
-    const admins = [
-      (
-        'Kesta Wealth',
-        'kesta@schatzapp.com',
-        'Super Administrator',
-        'Online',
-        'Authenticator + backup codes',
-      ),
-      (
-        'Ada Nwosu',
-        'ada@schatzapp.com',
-        'Super Administrator',
-        '2h ago',
-        'Authenticator + security key',
-      ),
-      (
-        'Michael Uche',
-        'michael@schatzapp.com',
-        'Investigation',
-        '12m ago',
-        'Authenticator',
-      ),
-      (
-        'Sarah Johnson',
-        'sarah@schatzapp.com',
-        'Customer Support',
-        'Online',
-        'Authenticator',
-      ),
-      (
-        'Linda Emmanuel',
-        'linda@schatzapp.com',
-        'Customer Support',
-        '1h ago',
-        'Authenticator',
-      ),
-      (
-        'James Wilson',
-        'james@schatzapp.com',
-        'Finance',
-        'Yesterday',
-        'Authenticator',
-      ),
-      ('Bola Ade', 'bola@schatzapp.com', 'Technical', '3d ago', 'Not enrolled'),
-    ];
+  Future<void> _roleAction(AdminRole r, String v) async {
+    final delete = v == 'delete';
+    final reason = await askReason(
+      context,
+      title: delete
+          ? 'Delete ${r.name}'
+          : '${r.active ? 'Deactivate' : 'Activate'} ${r.name}',
+      message: delete
+          ? 'The role is removed. This cannot be undone.'
+          : r.active
+          ? 'Admins with this role lose access until it is activated again.'
+          : 'Admins with this role get their access back.',
+      danger: delete || r.active,
+    );
+    if (reason == null) return;
+    await _do(
+      () => delete
+          ? _repo.deleteRole(r.id, reason)
+          : _repo.setRoleActive(r.id, !r.active, reason),
+      'Role updated',
+    );
+  }
+
+  Widget _adminsTable() {
+    final rows = _admins;
+    final manage = _me.can('admins.manage');
     return TableCard(
       tabs: _tabs,
       tab: _tab,
       onTab: (i) => setState(() => _tab = i),
       toolbar: [
-        PrimaryButton(
-          label: 'Create Admin',
-          icon: Icons.person_add_alt_1_outlined,
-          onTap: _newAdmin,
-        ),
+        if (_me.can('admins.create'))
+          PrimaryButton(
+            label: 'Invite Admin',
+            icon: Icons.person_add_alt_1_outlined,
+            onTap: _invite,
+          ),
       ],
       checkbox: false,
       cols: const [
         Col('Administrator', 24),
         Col('Role', 16),
-        Col('Last active', 11),
-        Col('Sign-in protection', 20),
+        Col('Status', 10),
+        Col('Last active', 10),
+        Col('Authenticator', 12),
         Col('', 6, align: TextAlign.center),
       ],
+      empty: _me.can('admins.view')
+          ? 'No admin accounts yet.'
+          : 'You do not have permission to see admin accounts.',
       rows: [
-        for (final a in admins)
+        for (final a in rows)
           [
             Row(
               children: [
-                Avatar(name: a.$1, size: 30, online: a.$4 == 'Online'),
+                Avatar(name: a.name, size: 30),
                 const SizedBox(width: 8),
-                Expanded(child: TwoLine(a.$1, a.$2)),
+                Expanded(child: TwoLine(a.name, a.email)),
               ],
             ),
-            TintTag(
-              a.$3,
-              a.$3 == 'Super Administrator' ? AppColors.brand : AppColors.info,
+            TintTag(a.roleName, a.isSuper ? AppColors.brand : AppColors.info),
+            StatusChip(
+              a.status[0].toUpperCase() + a.status.substring(1),
+              kind: switch (a.status) {
+                'active' => ChipKind.success,
+                'invited' => ChipKind.warning,
+                _ => ChipKind.danger,
+              },
             ),
-            Text(a.$4, style: const TextStyle(fontSize: 12)),
+            Text(_ago(a.lastActive), style: const TextStyle(fontSize: 12)),
             Row(
               children: [
                 Icon(
-                  a.$5 == 'Not enrolled'
-                      ? Icons.gpp_bad_outlined
-                      : Icons.verified_user_outlined,
+                  a.mfa ? Icons.verified_user_outlined : Icons.gpp_bad_outlined,
                   size: 15,
-                  color: a.$5 == 'Not enrolled'
-                      ? AppColors.danger
-                      : AppColors.success,
+                  color: a.mfa ? AppColors.success : AppColors.danger,
                 ),
                 const SizedBox(width: 6),
-                Expanded(
-                  child: Text(a.$5, style: const TextStyle(fontSize: 11.5)),
+                Text(
+                  a.mfa ? 'Set up' : 'Not set up',
+                  style: const TextStyle(fontSize: 11.5),
                 ),
               ],
             ),
-            RowMenu(
-              items: [
-                ('role', 'Change role', false),
-                if (a.$3 != 'Super Administrator')
-                  ('promote', 'Request Super Admin promotion', false),
-                if (a.$3 == 'Super Administrator')
-                  ('demote', 'Request Super Admin removal', true),
-                ('reset', 'Reset authenticator', false),
-                ('disable', 'Disable account', true),
-              ],
-              onSelected: (v) async {
-                if (v == 'promote') {
-                  _requestPromotion(a.$1);
-                } else if (v == 'demote') {
-                  final r = await askReason(
-                    context,
-                    title: 'Request Super Admin removal',
-                    message:
-                        'Removing ${a.$1} needs approval from two other '
-                        'Super Admins.',
-                    confirm: 'Create request',
-                    danger: true,
-                  );
-                  if (r != null && mounted) toast(context, 'Request created');
-                } else {
-                  final r = await askReason(
-                    context,
-                    title: switch (v) {
-                      'role' => 'Change role',
-                      'reset' => 'Reset authenticator',
-                      _ => 'Disable admin account',
-                    },
-                    message: '${a.$1} (${a.$3}).',
-                    danger: v == 'disable',
-                  );
-                  if (r != null && mounted) toast(context, 'Done');
-                }
-              },
-            ),
+            a.userId == _me.userId || !manage
+                ? const SizedBox()
+                : RowMenu(
+                    items: [
+                      if (!a.isSuper) ('role', 'Change role', false),
+                      if (a.status == 'invited')
+                        ('resend', 'Resend invite', false),
+                      if (!a.isSuper && a.mfa)
+                        ('reset', 'Reset authenticator', false),
+                      if (!a.isSuper)
+                        ('promote', 'Request Super Admin promotion', false),
+                      if (!a.isSuper && a.status != 'disabled')
+                        ('disable', 'Disable account', true),
+                      if (a.status == 'disabled')
+                        ('enable', 'Enable account', false),
+                    ],
+                    onSelected: (v) => _adminAction(a, v),
+                  ),
           ],
       ],
       narrowRow: (i) => NarrowRow(
-        leading: Avatar(name: admins[i].$1, size: 36),
-        title: admins[i].$1,
-        subtitle: admins[i].$3,
-        trailing: Text(admins[i].$4, style: const TextStyle(fontSize: 11)),
+        leading: Avatar(name: rows[i].name, size: 36),
+        title: rows[i].name,
+        subtitle: rows[i].roleName,
+        trailing: Text(
+          _ago(rows[i].lastActive),
+          style: const TextStyle(fontSize: 11),
+        ),
       ),
+      footerNote:
+          'Super Admin accounts are only changed through dual approval '
+          '(backend Phase 6).',
     );
   }
 
   Widget _requests() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        TableCard(
-          tabs: _tabs,
-          tab: _tab,
-          onTab: (i) => setState(() => _tab = i),
-          checkbox: false,
-          cols: const [
-            Col('Request', 24),
-            Col('Requested by', 14),
-            Col('Approvals', 16),
-            Col('Expires', 11),
-            Col('Status', 12),
-            Col('', 10, align: TextAlign.center),
-          ],
-          rows: [
-            [
-              const TwoLine('Promote Michael Uche', 'to Super Administrator'),
-              const Text('Kesta Wealth', style: TextStyle(fontSize: 12)),
-              const _ApprovalDots(done: 1, of: 2),
-              const Text('in 41 hours', style: TextStyle(fontSize: 12)),
-              const StatusChip('Pending', kind: ChipKind.warning),
-              PrimaryButton(
-                label: 'Review',
-                onTap: () => context.go('/settings?tab=approvals'),
-              ),
-            ],
-            const [
-              TwoLine('Remove Super Admin', 'Former admin: Tunde Bakare'),
-              Text('Ada Nwosu', style: TextStyle(fontSize: 12)),
-              _ApprovalDots(done: 2, of: 2),
-              Text('—', style: TextStyle(fontSize: 12)),
-              StatusChip('Approved', kind: ChipKind.success),
-              SizedBox(),
-            ],
-            const [
-              TwoLine('Promote Bola Ade', 'to Super Administrator'),
-              Text('Kesta Wealth', style: TextStyle(fontSize: 12)),
-              _ApprovalDots(done: 0, of: 2),
-              Text('Expired Nov 12', style: TextStyle(fontSize: 12)),
-              StatusChip('Expired', kind: ChipKind.neutral),
-              SizedBox(),
-            ],
-          ],
-          narrowRow: (i) => NarrowRow(
-            leading: const TintIcon(Icons.shield_rounded, AppColors.brand),
-            title: const [
-              'Promote Michael Uche',
-              'Remove Super Admin',
-              'Promote Bola Ade',
-            ][i],
-            subtitle: const ['1 of 2 approvals', 'Approved', 'Expired'][i],
-            trailing: const Icon(Icons.chevron_right_rounded),
-          ),
-          footerNote:
-              'Rules: two different Super Admins must approve, nobody can '
-              'approve their own request or approve twice, requests expire '
-              'after 48 hours, and every attempt (including failed ones) is '
-              'logged.',
-        ),
-      ],
-    );
-  }
-}
-
-class _ApprovalDots extends StatelessWidget {
-  const _ApprovalDots({required this.done, required this.of});
-
-  final int done;
-  final int of;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        for (var i = 0; i < of; i++)
-          Padding(
-            padding: const EdgeInsets.only(right: 4),
-            child: Icon(
-              i < done ? Icons.check_circle_rounded : Icons.circle_outlined,
-              size: 18,
-              color: i < done ? AppColors.success : AppColors.grey,
-            ),
-          ),
-        const SizedBox(width: 4),
-        Text('$done of $of', style: const TextStyle(fontSize: 11.5)),
-      ],
+    return TableCard(
+      tabs: _tabs,
+      tab: _tab,
+      onTab: (i) => setState(() => _tab = i),
+      checkbox: false,
+      cols: const [Col('Request', 30), Col('Status', 12)],
+      rows: const [],
+      narrowRow: (_) => const SizedBox(),
+      empty:
+          'No Super Admin requests yet. Promotion and removal with dual '
+          'approval go live in backend Phase 6.',
     );
   }
 }
