@@ -388,12 +388,12 @@ class _Security extends StatelessWidget {
         SettingRow(
           icon: Icons.timer_outlined,
           color: AppColors.warning,
-          title: 'Session timeout',
-          description: 'Sign admins out after this much inactivity.',
-          control: _drop('30 minutes', const [
-            '15 minutes',
-            '30 minutes',
-            '1 hour',
+          title: 'Session length',
+          description:
+              'Admins stay signed in on their device. Signed out after this '
+              'much inactivity, and asked to sign in again after 7 days.',
+          control: _drop('24 hours idle · 7 days max', const [
+            '24 hours idle · 7 days max',
           ]),
         ),
         SettingRow(

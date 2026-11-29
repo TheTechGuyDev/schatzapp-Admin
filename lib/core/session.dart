@@ -27,31 +27,34 @@ enum AuthStage {
   ready,
 }
 
-/// Keeps the admin session in this browser tab only (sessionStorage), so
-/// closing the tab signs the admin out.
-class TabSessionStorage extends LocalStorage {
-  const TabSessionStorage();
+/// Keeps the admin session on this device (localStorage) so closing and
+/// reopening the tab does not ask to sign in again. [AdminSession] still
+/// ends it after 24 hours without activity or 7 days after sign-in.
+class DeviceSessionStorage extends LocalStorage {
+  const DeviceSessionStorage();
 
   static const _key = 'schatz_admin_auth';
 
   @override
-  Future<void> initialize() async {}
+  Future<void> initialize() async {
+    // Sessions from the earlier tab-only version are dropped.
+    web.window.sessionStorage.removeItem(_key);
+  }
 
   @override
   Future<bool> hasAccessToken() async =>
-      web.window.sessionStorage.getItem(_key) != null;
+      web.window.localStorage.getItem(_key) != null;
 
   @override
-  Future<String?> accessToken() async =>
-      web.window.sessionStorage.getItem(_key);
+  Future<String?> accessToken() async => web.window.localStorage.getItem(_key);
 
   @override
   Future<void> removePersistedSession() async =>
-      web.window.sessionStorage.removeItem(_key);
+      web.window.localStorage.removeItem(_key);
 
   @override
   Future<void> persistSession(String persistSessionString) async =>
-      web.window.sessionStorage.setItem(_key, persistSessionString);
+      web.window.localStorage.setItem(_key, persistSessionString);
 }
 
 /// The signed-in admin: Supabase Auth + authenticator MFA + the admin row
@@ -75,6 +78,28 @@ class AdminSession extends ChangeNotifier {
 
   bool _needsPassword = false;
   DateTime _lastActive = DateTime.now();
+
+  static const _kSignedInAt = 'schatz_admin_signed_in_at';
+  static const _kLastActive = 'schatz_admin_last_active';
+
+  DateTime? _readTime(String key) {
+    final v = web.window.localStorage.getItem(key);
+    return v == null ? null : DateTime.tryParse(v);
+  }
+
+  void _writeTime(String key, DateTime t) =>
+      web.window.localStorage.setItem(key, t.toIso8601String());
+
+  /// True when the saved session is past 24 hours idle or 7 days old.
+  bool _expired() {
+    final now = DateTime.now();
+    final since = _readTime(_kSignedInAt);
+    final last = _readTime(_kLastActive);
+    if (since == null || last == null) return true;
+    return now.difference(since) > AppConfig.maxSession ||
+        now.difference(last) > AppConfig.idleTimeout;
+  }
+
   Timer? _idleTimer;
   StreamSubscription<AuthState>? _sub;
 
@@ -95,7 +120,7 @@ class AdminSession extends ChangeNotifier {
       authOptions: const FlutterAuthClientOptions(
         // Invite / reset emails sent by the server use the implicit flow.
         authFlowType: AuthFlowType.implicit,
-        localStorage: TabSessionStorage(),
+        localStorage: DeviceSessionStorage(),
       ),
     );
 
@@ -150,6 +175,11 @@ class AdminSession extends ChangeNotifier {
     final aal = _sb.auth.mfa.getAuthenticatorAssuranceLevel();
     if (aal.currentLevel == AuthenticatorAssuranceLevels.aal2 &&
         me['mfa'] == true) {
+      if (_expired()) {
+        message = 'Your session ended. Please sign in again.';
+        await signOut(event: 'idle_timeout');
+        return;
+      }
       permissions = {
         for (final p in (me['permissions'] as List? ?? const [])) '$p',
       };
@@ -232,6 +262,9 @@ class AdminSession extends ChangeNotifier {
     } catch (_) {
       return 'Could not reach the server. Check your connection.';
     }
+    final now = DateTime.now();
+    _writeTime(_kSignedInAt, now);
+    _writeTime(_kLastActive, now);
     await refresh();
     if (stage == AuthStage.ready) {
       try {
@@ -265,18 +298,28 @@ class AdminSession extends ChangeNotifier {
     try {
       await _sb.auth.signOut();
     } catch (_) {}
+    web.window.localStorage.removeItem(_kSignedInAt);
+    web.window.localStorage.removeItem(_kLastActive);
     _clear(AuthStage.signedOut);
   }
 
-  /// Any click or key press in the panel counts as activity.
-  void touch() => _lastActive = DateTime.now();
+  /// Any click or key press in the panel counts as activity (saved at most
+  /// once a minute, so other tabs and the next visit see it too).
+  void touch() {
+    final now = DateTime.now();
+    if (now.difference(_lastActive) > const Duration(minutes: 1)) {
+      _writeTime(_kLastActive, now);
+    }
+    _lastActive = now;
+  }
 
   void _startIdleWatch() {
     _lastActive = DateTime.now();
+    _writeTime(_kLastActive, _lastActive);
     _idleTimer?.cancel();
-    _idleTimer = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (DateTime.now().difference(_lastActive) > AppConfig.idleTimeout) {
-        message = 'You were signed out after 30 minutes without activity.';
+    _idleTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (_expired()) {
+        message = 'Your session ended. Please sign in again.';
         signOut(event: 'idle_timeout');
       }
     });
