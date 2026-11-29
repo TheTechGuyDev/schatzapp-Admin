@@ -1,4 +1,3 @@
-import 'package:google_fonts/google_fonts.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'app_colors.dart';
@@ -9,6 +8,8 @@ class AppTheme {
   static ThemeData light() {
     final base = ThemeData(
       useMaterial3: true,
+      // Bundled with the app (assets/fonts) so nothing is fetched from Google.
+      fontFamily: 'Inter',
       colorScheme: ColorScheme.fromSeed(
         seedColor: AppColors.brand,
         primary: AppColors.brand,
@@ -17,8 +18,11 @@ class AppTheme {
       scaffoldBackgroundColor: AppColors.background,
     );
     return base.copyWith(
-      textTheme: GoogleFonts.interTextTheme(base.textTheme)
-          .apply(bodyColor: AppColors.text, displayColor: AppColors.text),
+      textTheme: base.textTheme.apply(
+        fontFamily: 'Inter',
+        bodyColor: AppColors.text,
+        displayColor: AppColors.text,
+      ),
       dividerColor: AppColors.border,
       dialogTheme: const DialogThemeData(
         backgroundColor: Colors.white,

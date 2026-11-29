@@ -150,7 +150,9 @@ class AdminSession extends ChangeNotifier {
     }
     Map<String, dynamic> me;
     try {
-      me = Map<String, dynamic>.from(await _sb.rpc('admin_me') as Map);
+      me = Map<String, dynamic>.from(
+        await _sb.rpc('admin_me').timeout(const Duration(seconds: 15)) as Map,
+      );
     } catch (_) {
       message = 'Could not reach the server. Check your connection.';
       _clear(AuthStage.signedOut);

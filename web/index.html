@@ -44,8 +44,39 @@
 
   <title>SchatzApp Admin</title>
   <link rel="manifest" href="manifest.json">
+  <!-- Start the server connection early, while the app downloads. -->
+  <link rel="preconnect" href="https://hkcykdxiinvmepxebdsm.supabase.co" crossorigin>
+  <style>
+    #boot { position: fixed; inset: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 16px;
+      background: #F6F4F9; font-family: -apple-system, Segoe UI, Roboto, sans-serif;
+      color: #667781; font-size: 13px; transition: opacity .25s; z-index: 10; }
+    #boot img { width: 64px; height: 64px; }
+    #boot .spin { width: 26px; height: 26px; border-radius: 50%;
+      border: 3px solid #E4D8F2; border-top-color: #935CCC;
+      animation: s 0.8s linear infinite; }
+    #boot .slow { display: none; max-width: 300px; text-align: center; }
+    #boot .slow a { color: #935CCC; font-weight: 600; }
+    @keyframes s { to { transform: rotate(360deg); } }
+  </style>
 </head>
 <body style="background:#F6F4F9">
+  <div id="boot">
+    <img src="assets/assets/images/logo.png" alt="">
+    <div class="spin"></div>
+    <div>Loading SchatzApp Admin…</div>
+    <div class="slow" id="boot-slow">Your connection is slow. The first visit downloads the app; later visits open faster.
+      <br><br><a href="" onclick="location.reload();return false;">Reload</a></div>
+  </div>
+  <script>
+    setTimeout(function () {
+      var s = document.getElementById('boot-slow'); if (s) s.style.display = 'block';
+    }, 20000);
+    window.addEventListener('flutter-first-frame', function () {
+      var b = document.getElementById('boot');
+      if (b) { b.style.opacity = '0'; setTimeout(function () { b.remove(); }, 300); }
+    });
+  </script>
   <!--
     You can customize the "flutter_bootstrap.js" script.
     This is useful to provide a custom configuration to the Flutter loader
