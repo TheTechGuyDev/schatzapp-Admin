@@ -1,7 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/session.dart';
-import '../../data/sample_users.dart';
+import '../../data/live/admin_repo.dart' show friendlyError;
+import '../../data/live/fmt.dart' show walletBlockLabels;
+import '../../data/live/users_repo.dart';
+import '../../data/user_models.dart';
 import '../../theme/app_colors.dart';
 import '../../widgets/table.dart';
 import '../../widgets/ui.dart';
@@ -85,26 +87,6 @@ List<AccountActionKind> actionsFor(AdminUser u) {
   ];
 }
 
-String _now() {
-  final d = DateTime.now();
-  const m = [
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec',
-  ];
-  String two(int v) => v.toString().padLeft(2, '0');
-  return '${m[d.month - 1]} ${two(d.day)}, ${d.year} · ${two(d.hour)}:${two(d.minute)}';
-}
-
 /// Account action dialog: reason required, shows previous and new status.
 /// Returns true when the action was applied.
 Future<bool> showAccountActionDialog(
@@ -140,7 +122,16 @@ class _ActionDialogState extends State<_ActionDialog> {
     super.dispose();
   }
 
-  void _submit() {
+  bool _busy = false;
+
+  Duration get _period => switch (_duration) {
+    '24 hours' => const Duration(hours: 24),
+    '14 days' => const Duration(days: 14),
+    '30 days' => const Duration(days: 30),
+    _ => const Duration(days: 7),
+  };
+
+  Future<void> _submit() async {
     final reason = _reason.text.trim();
     if (reason.length < 10) {
       setState(
@@ -154,27 +145,38 @@ class _ActionDialogState extends State<_ActionDialog> {
     }
     final u = widget.user;
     final a = widget.action;
-    final before = u.status.label + (u.flagged ? ' · Flagged' : '');
-    if (a.result != null) u.status = a.result!;
-    if (a == AccountActionKind.flag) u.flagged = true;
-    if (a == AccountActionKind.unflag) u.flagged = false;
-    final after = u.status.label + (u.flagged ? ' · Flagged' : '');
-    final s = AdminSession.instance;
-    u.history.insert(
-      0,
-      AdminAction(
-        action: a == AccountActionKind.suspend
-            ? '${a.label} ($_duration)'
-            : a.label,
-        reason: reason,
-        admin: s.name,
-        role: s.role,
-        when: _now(),
-        from: before,
-        to: after,
-      ),
-    );
-    Navigator.pop(context, true);
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final repo = UsersRepo.instance;
+      if (a == AccountActionKind.flag || a == AccountActionKind.unflag) {
+        await repo.setFlag(u.id, a == AccountActionKind.flag, reason);
+        u.flagged = a == AccountActionKind.flag;
+      } else {
+        final status = switch (a) {
+          AccountActionKind.restrict => 'restricted',
+          AccountActionKind.suspend => 'suspended',
+          AccountActionKind.block => 'blocked',
+          _ => 'active',
+        };
+        final until = a == AccountActionKind.suspend
+            ? DateTime.now().add(_period)
+            : null;
+        await repo.setStatus(u.id, status, until, reason);
+        if (a.result != null) u.status = a.result!;
+        u.statusUntil = until;
+      }
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = friendlyError(e);
+        });
+      }
+    }
   }
 
   @override
@@ -245,6 +247,23 @@ class _ActionDialogState extends State<_ActionDialog> {
                   ],
                 ),
               ),
+              if (a.result != null && a.result != AccountStatus.active) ...[
+                const SizedBox(height: 10),
+                Text(
+                  switch (a) {
+                    AccountActionKind.restrict =>
+                      'The user can still sign in and read, but cannot send messages, start calls or use the wallet.',
+                    AccountActionKind.suspend =>
+                      'The user is signed out on every device and cannot sign in until the period ends.',
+                    _ =>
+                      'The user is signed out on every device and cannot sign in again.',
+                  },
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ],
               if (a == AccountActionKind.suspend) ...[
                 const SizedBox(height: 16),
                 const Text(
@@ -338,7 +357,7 @@ class _ActionDialogState extends State<_ActionDialog> {
                     SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'Recorded in the audit log with your name, role, time, previous and new status.',
+                        'Applied on the server straight away and recorded in the audit log with your name, role, time, previous and new status.',
                         style: TextStyle(fontSize: 11.5, color: AppColors.info),
                       ),
                     ),
@@ -359,14 +378,14 @@ class _ActionDialogState extends State<_ActionDialog> {
                     borderRadius: BorderRadius.circular(8),
                     child: InkWell(
                       borderRadius: BorderRadius.circular(8),
-                      onTap: _submit,
+                      onTap: _busy ? null : _submit,
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 18,
                           vertical: 11,
                         ),
                         child: Text(
-                          'Confirm',
+                          _busy ? 'Saving…' : 'Confirm',
                           style: const TextStyle(
                             color: Colors.white,
                             fontWeight: FontWeight.w600,
@@ -409,16 +428,15 @@ class _WalletDialog extends StatefulWidget {
 
 class _WalletDialogState extends State<_WalletDialog> {
   final _reason = TextEditingController();
-  final _blocked = <String>{'Schatz transfers', 'Withdrawals'};
+  late final Set<String> _blocked = {...widget.user.walletBlocks};
   String? _error;
+  bool _busy = false;
 
-  static const _options = [
-    'Schatz transfers',
-    'Withdrawals',
-    'Wallet top-ups',
-    'Gift card purchases',
-    'Airtime & data purchases',
-  ];
+  @override
+  void initState() {
+    super.initState();
+    if (_blocked.isEmpty) _blocked.addAll(['transfers', 'withdrawals']);
+  }
 
   @override
   void dispose() {
@@ -426,36 +444,39 @@ class _WalletDialogState extends State<_WalletDialog> {
     super.dispose();
   }
 
-  void _submit() {
-    final lifting = widget.user.walletRestricted;
+  Future<void> _submit({bool lift = false}) async {
     if (_reason.text.trim().length < 10) {
       setState(
         () => _error = 'Please give a clear reason (at least 10 characters).',
       );
       return;
     }
-    if (!lifting && _blocked.isEmpty) {
+    if (!lift && _blocked.isEmpty) {
       setState(() => _error = 'Choose at least one wallet action to restrict.');
       return;
     }
-    final u = widget.user;
-    final s = AdminSession.instance;
-    u.history.insert(
-      0,
-      AdminAction(
-        action: lifting
-            ? 'Wallet restriction lifted'
-            : 'Wallet restricted: ${_blocked.join(', ')}',
-        reason: _reason.text.trim(),
-        admin: s.name,
-        role: s.role,
-        when: _now(),
-        from: lifting ? 'Wallet: Restricted' : 'Wallet: Open',
-        to: lifting ? 'Wallet: Open' : 'Wallet: Restricted',
-      ),
-    );
-    u.walletRestricted = !lifting;
-    Navigator.pop(context, true);
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final blocks = lift ? <String>[] : _blocked.toList();
+      await UsersRepo.instance.setWalletBlocks(
+        widget.user.id,
+        blocks,
+        _reason.text.trim(),
+      );
+      widget.user.walletBlocks = blocks;
+      widget.user.walletRestricted = blocks.isNotEmpty;
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = friendlyError(e);
+        });
+      }
+    }
   }
 
   @override
@@ -483,7 +504,7 @@ class _WalletDialogState extends State<_WalletDialog> {
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
-                      lifting ? 'Lift wallet restriction' : 'Restrict wallet',
+                      lifting ? 'Wallet restriction' : 'Restrict wallet',
                       style: const TextStyle(
                         fontSize: 17,
                         fontWeight: FontWeight.w700,
@@ -499,27 +520,25 @@ class _WalletDialogState extends State<_WalletDialog> {
               const SizedBox(height: 6),
               Text(
                 lifting
-                    ? 'All wallet actions will be available to ${widget.user.name} again.'
+                    ? 'Change which wallet actions are blocked for ${widget.user.name}, or lift the restriction completely.'
                     : '${widget.user.name} keeps access to chats, calls and support. Only the selected wallet actions are blocked.',
                 style: const TextStyle(
                   fontSize: 12.5,
                   color: AppColors.textSecondary,
                 ),
               ),
-              if (!lifting) ...[
-                const SizedBox(height: 14),
-                for (final o in _options)
-                  CheckboxListTile(
-                    value: _blocked.contains(o),
-                    onChanged: (v) => setState(() {
-                      v == true ? _blocked.add(o) : _blocked.remove(o);
-                    }),
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    controlAffinity: ListTileControlAffinity.leading,
-                    title: Text(o, style: const TextStyle(fontSize: 13)),
-                  ),
-              ],
+              const SizedBox(height: 14),
+              for (final o in walletBlockLabels.entries)
+                CheckboxListTile(
+                  value: _blocked.contains(o.key),
+                  onChanged: (v) => setState(() {
+                    v == true ? _blocked.add(o.key) : _blocked.remove(o.key);
+                  }),
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  title: Text(o.value, style: const TextStyle(fontSize: 13)),
+                ),
               const SizedBox(height: 12),
               const Text(
                 'Reason (required)',
@@ -560,8 +579,18 @@ class _WalletDialogState extends State<_WalletDialog> {
                     label: 'Cancel',
                     onTap: () => Navigator.pop(context, false),
                   ),
+                  if (lifting) ...[
+                    const SizedBox(width: 10),
+                    OutlineButtonBox(
+                      label: 'Lift all',
+                      onTap: _busy ? null : () => _submit(lift: true),
+                    ),
+                  ],
                   const SizedBox(width: 10),
-                  PrimaryButton(label: 'Confirm', onTap: _submit),
+                  PrimaryButton(
+                    label: _busy ? 'Saving…' : (lifting ? 'Update' : 'Confirm'),
+                    onTap: _busy ? null : _submit,
+                  ),
                 ],
               ),
             ],

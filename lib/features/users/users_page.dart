@@ -1,7 +1,10 @@
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../data/sample_users.dart';
+import '../../data/live/admin_repo.dart' show friendlyError;
+import '../../data/live/fmt.dart';
+import '../../data/live/users_repo.dart';
+import '../../data/user_models.dart';
 import '../../theme/app_colors.dart';
 import '../../widgets/avatar.dart';
 import '../../widgets/charts.dart';
@@ -44,10 +47,44 @@ class _UsersPageState extends State<UsersPage> {
   String _q = '';
   String _field = _searchFields.first;
   int _page = 1;
+  static const _perPage = 20;
+
+  List<AdminUser> _users = [];
+  Json _stats = {};
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _error = null);
+    try {
+      final r = await Future.wait([
+        UsersRepo.instance.list(),
+        UsersRepo.instance.stats(),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _users = r[0] as List<AdminUser>;
+        _stats = r[1] as Json;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = friendlyError(e);
+        _loading = false;
+      });
+    }
+  }
 
   List<AdminUser> get _rows {
     final status = _tabs[_tab];
-    return SampleUsers.all.where((u) {
+    return _users.where((u) {
       if (status != null && u.status != status) return false;
       if (_q.isEmpty) return true;
       final q = _q.toLowerCase();
@@ -65,22 +102,22 @@ class _UsersPageState extends State<UsersPage> {
   }
 
   int _count(AccountStatus? s) => s == null
-      ? SampleUsers.all.length
-      : SampleUsers.all.where((u) => u.status == s).length;
+      ? _users.length
+      : _users.where((u) => u.status == s).length;
 
   Future<void> _act(AdminUser u, AccountActionKind a) async {
     final ok = await showAccountActionDialog(context, u, a);
     if (ok && mounted) {
-      setState(() {});
       toast(context, '${a.label}: ${u.name}');
+      _load();
     }
   }
 
   Future<void> _wallet(AdminUser u) async {
     final ok = await showWalletRestrictionDialog(context, u);
     if (ok && mounted) {
-      setState(() {});
       toast(context, 'Wallet settings updated for ${u.name}');
+      _load();
     }
   }
 
@@ -88,12 +125,12 @@ class _UsersPageState extends State<UsersPage> {
   Widget build(BuildContext context) {
     return PageBody(
       children: [
-        const _UserStatCards(),
+        _UserStatCards(_stats),
         const SizedBox(height: 18),
         LayoutBuilder(
           builder: (context, c) {
             final table = _tableCard();
-            const side = _UsersSide();
+            final side = _UsersSide(_stats);
             if (c.maxWidth < 1100) {
               return Column(
                 children: [table, const SizedBox(height: 18), side],
@@ -104,7 +141,7 @@ class _UsersPageState extends State<UsersPage> {
               children: [
                 Expanded(flex: 49, child: table),
                 const SizedBox(width: 18),
-                const Expanded(flex: 16, child: side),
+                Expanded(flex: 16, child: side),
               ],
             );
           },
@@ -114,7 +151,10 @@ class _UsersPageState extends State<UsersPage> {
   }
 
   Widget _tableCard() {
-    final rows = _rows;
+    final all = _rows;
+    final last = (all.length / _perPage).ceil().clamp(1, 1 << 20);
+    final page = _page.clamp(1, last);
+    final rows = all.skip((page - 1) * _perPage).take(_perPage).toList();
     return AppCard(
       padding: 0,
       child: LayoutBuilder(
@@ -205,18 +245,17 @@ class _UsersPageState extends State<UsersPage> {
               ],
             ),
           );
-          const tools = Wrap(
+          final tools = Wrap(
             spacing: 10,
             runSpacing: 10,
             children: [
               OutlineButtonBox(
-                label: 'Filters',
-                icon: Icons.filter_alt_outlined,
-              ),
-              OutlineButtonBox(
-                label: 'Export',
-                icon: Icons.file_download_outlined,
-                trailingChevron: true,
+                label: 'Refresh',
+                icon: Icons.refresh_rounded,
+                onTap: () {
+                  setState(() => _loading = true);
+                  _load();
+                },
               ),
             ],
           );
@@ -247,7 +286,14 @@ class _UsersPageState extends State<UsersPage> {
                       )
                     : Row(children: [search, const Spacer(), tools]),
               ),
-              if (rows.isEmpty)
+              if (_loading)
+                const Padding(
+                  padding: EdgeInsets.all(40),
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else if (_error != null)
+                EmptyState(_error!, icon: Icons.error_outline_rounded)
+              else if (rows.isEmpty)
                 const EmptyState(
                   'No users match this list or search.',
                   icon: Icons.person_search_outlined,
@@ -264,7 +310,7 @@ class _UsersPageState extends State<UsersPage> {
                     cells: [
                       Row(
                         children: [
-                          Avatar(name: u.name, size: 34),
+                          Avatar(name: u.name, size: 34, online: u.lastActive == 'Online now'),
                           const SizedBox(width: 10),
                           Expanded(
                             child: TwoLine(
@@ -324,9 +370,13 @@ class _UsersPageState extends State<UsersPage> {
                   ),
               ],
               PaginationBar(
-                info: 'Showing 1 to ${rows.length} of ${rows.length} results',
-                lastPage: 1,
-                page: _page,
+                info: all.isEmpty
+                    ? 'No results'
+                    : 'Showing ${(page - 1) * _perPage + 1} to '
+                          '${(page - 1) * _perPage + rows.length} of ${all.length} results',
+                lastPage: last,
+                page: page,
+                perPage: '$_perPage / page',
                 onPage: (p) => setState(() => _page = p),
               ),
             ],
@@ -475,62 +525,64 @@ class _UserTile extends StatelessWidget {
 }
 
 class _UserStatCards extends StatelessWidget {
-  const _UserStatCards();
+  const _UserStatCards(this.s);
+  final Json s;
 
   @override
   Widget build(BuildContext context) {
-    return const TileGrid(
+    int v(String k) => (s[k] as num?)?.toInt() ?? 0;
+    String val(String k) => s.isEmpty ? '—' : groupDigits(v(k));
+    final prev = v('new_prev_7d');
+    final growth = prev == 0
+        ? '${v('new_7d')} new this week'
+        : '${((v('new_7d') - prev) / prev * 100).toStringAsFixed(1)}% new vs last week';
+    return TileGrid(
       minTileWidth: 185,
       maxColumns: 5,
       gap: 18,
-      allowedColumns: [1, 2, 3, 5],
+      allowedColumns: const [1, 2, 3, 5],
       children: [
         StatCard(
           label: 'Total Users',
-          value: '12,480',
-          change: '12.8% vs last week',
+          value: val('total'),
+          change: growth,
           icon: Icons.people_alt_rounded,
           color: AppColors.brand,
           background: AppColors.brandSoft,
-          spark: [9, 9.8, 9.3, 10.4, 9.9, 11.2, 10.6, 12.48],
         ),
         StatCard(
           label: 'Active (30d)',
-          value: '7,842',
-          change: '4.1% vs last month',
+          value: val('active_30d'),
+          change: '${val('inactive')} inactive',
           icon: Icons.bolt_rounded,
           color: AppColors.success,
           background: AppColors.successSoft,
-          spark: [6.9, 7.1, 7.0, 7.3, 7.4, 7.6, 7.7, 7.84],
         ),
         StatCard(
           label: 'Restricted',
-          value: '87',
-          change: '3.2% vs last week',
+          value: val('restricted'),
+          change: '${val('wallet_restricted')} wallets restricted',
           icon: Icons.lock_outline_rounded,
           color: AppColors.warning,
           background: AppColors.warningSoft,
           positive: false,
-          spark: [70, 74, 72, 79, 81, 80, 84, 87],
         ),
         StatCard(
           label: 'Suspended',
-          value: '42',
-          change: '1.5% vs last week',
+          value: val('suspended'),
+          change: 'cannot sign in',
           icon: Icons.pause_circle_outline_rounded,
           color: AppColors.pink,
           background: AppColors.pinkSoft,
           positive: false,
-          spark: [38, 40, 39, 41, 40, 43, 41, 42],
         ),
         StatCard(
           label: 'Blocked',
-          value: '19',
-          change: '0.0% vs last week',
+          value: val('blocked'),
+          change: '${val('flagged')} flagged for investigation',
           icon: Icons.block_rounded,
           color: AppColors.danger,
           background: AppColors.dangerSoft,
-          spark: [19, 19, 18, 19, 19, 19, 19, 19],
         ),
       ],
     );
@@ -538,19 +590,21 @@ class _UserStatCards extends StatelessWidget {
 }
 
 class _UsersSide extends StatelessWidget {
-  const _UsersSide();
+  const _UsersSide(this.s);
+  final Json s;
 
   @override
   Widget build(BuildContext context) {
-    const data = [
-      ('Active', 7842.0, AppColors.success),
-      ('Inactive', 4334.0, AppColors.grey),
-      ('Restricted', 87.0, AppColors.warning),
-      ('Suspended', 42.0, AppColors.pink),
-      ('Blocked', 19.0, AppColors.danger),
-      ('Deleted', 156.0, Color(0xFFD1D5DB)),
+    double v(String k) => (s[k] as num?)?.toDouble() ?? 0;
+    final data = [
+      ('Active', v('active_30d'), AppColors.success),
+      ('Inactive', v('inactive'), AppColors.grey),
+      ('Restricted', v('restricted'), AppColors.warning),
+      ('Suspended', v('suspended'), AppColors.pink),
+      ('Blocked', v('blocked'), AppColors.danger),
     ];
     final total = data.fold<double>(0, (a, b) => a + b.$2);
+    final recent = asList(s['recent_actions']);
     return SideStack(
       children: [
         AppCard(
@@ -564,7 +618,9 @@ class _UsersSide extends StatelessWidget {
                 child: DonutChart(
                   values: [for (final d in data) d.$2],
                   colors: [for (final d in data) d.$3],
-                  centerTop: '${(data.first.$2 / total * 100).round()}%',
+                  centerTop: total == 0
+                      ? '0%'
+                      : '${(data.first.$2 / total * 100).round()}%',
                   centerBottom: 'Active',
                   size: 130,
                   stroke: 14,
@@ -591,31 +647,35 @@ class _UsersSide extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 8),
-              for (final a in const [
-                (
-                  Icons.lock_outline_rounded,
-                  AppColors.warning,
-                  'Sarah Collins wallet restricted',
-                  '2h ago',
+              if (recent.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 10),
+                  child: Text(
+                    'No account actions yet.',
+                    style: TextStyle(fontSize: 12, color: AppColors.textMuted),
+                  ),
                 ),
-                (
-                  Icons.pause_circle_outline_rounded,
-                  AppColors.pink,
-                  'Olivia Anderson suspended',
-                  '1d ago',
-                ),
-                (
-                  Icons.flag_outlined,
-                  AppColors.danger,
-                  'Kwame Mensah flagged',
-                  '3d ago',
-                ),
-                (
-                  Icons.lock_open_rounded,
-                  AppColors.success,
-                  'Ada Obi restored',
-                  '4d ago',
-                ),
+              for (final a in [
+                for (final r in recent)
+                  (
+                    switch ('${r['action']}') {
+                      'Restricted Account' || 'Restricted Wallet' =>
+                        Icons.lock_outline_rounded,
+                      'Suspended Account' => Icons.pause_circle_outline_rounded,
+                      'Blocked Account' => Icons.block_rounded,
+                      'Flagged User' => Icons.flag_outlined,
+                      _ => Icons.lock_open_rounded,
+                    },
+                    switch ('${r['action']}') {
+                      'Restricted Account' ||
+                      'Restricted Wallet' => AppColors.warning,
+                      'Suspended Account' => AppColors.pink,
+                      'Blocked Account' || 'Flagged User' => AppColors.danger,
+                      _ => AppColors.success,
+                    },
+                    '${r['action']}',
+                    ago(ts(r['at'])),
+                  ),
               ])
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 8),

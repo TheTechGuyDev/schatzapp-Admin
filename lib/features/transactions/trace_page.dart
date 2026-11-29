@@ -1,16 +1,24 @@
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../data/sample_finance.dart';
+import '../../data/live/admin_repo.dart' show friendlyError;
+import '../../data/live/fmt.dart';
+import '../../data/live/money_repo.dart';
+import '../../data/live/users_repo.dart' show Json, asJson, asList;
+import '../../data/sample_finance.dart' show MoneyKind;
 import '../../theme/app_colors.dart';
 import '../../widgets/avatar.dart';
+import '../../widgets/kit.dart';
 import '../../widgets/money.dart';
 import '../../widgets/page_body.dart';
+import '../../widgets/table.dart';
 import '../../widgets/ui.dart';
+import '../users/user_profile_page.dart' show showTxnPanel;
 import '../users/user_widgets.dart' show toast;
 
-/// Transaction Trace: follows a chain of ledger movements from the original
-/// funding source to the final use, using transaction references.
+/// Transaction Trace (live): follows money from a ledger reference, a Schatz
+/// gift card code, a top-up reference or an account number. Each trace needs
+/// a reason and is recorded in the audit log.
 class TracePage extends StatefulWidget {
   const TracePage({super.key, this.initialRef});
   final String? initialRef;
@@ -30,7 +38,10 @@ class _Hop {
     required this.provider,
     required this.when,
     required this.icon,
+    required this.color,
+    this.status,
     this.note,
+    this.onTap,
   });
 
   final String title;
@@ -41,76 +52,27 @@ class _Hop {
   final String ref;
   final String provider;
   final String when;
-  final String icon;
+  final IconData icon;
+  final Color color;
+  final String? status;
   final String? note;
+  final VoidCallback? onTap;
 }
 
-const _chain = <_Hop>[
-  _Hop(
-    title: 'Funding source: wallet top-up by card',
-    kind: MoneyKind.fiatIn,
-    from: 'Visa •••• 4417 (David Brown)',
-    to: 'David Brown · SA-1000244',
-    amount: '₦50,500 paid, SFZ 5,050 credited',
-    ref: 'TXN-2026-112001',
-    provider: 'Paystack · PSK-T0901772',
-    when: 'Nov 20, 2026 · 08:40',
-    icon: 'topup',
-    note: 'Real money entered SchatzApp here.',
-  ),
-  _Hop(
-    title: 'Schatz Gift Card purchased',
-    kind: MoneyKind.internal,
-    from: 'David Brown · SA-1000244',
-    to: 'Gift card GC-8F2A-19D4',
-    amount: 'SFZ 5,000 (fee SFZ 50)',
-    ref: 'TXN-2026-112010',
-    provider: 'SchatzApp ledger',
-    when: 'Nov 20, 2026 · 09:02',
-    icon: 'giftcard',
-  ),
-  _Hop(
-    title: 'Gift card loaded',
-    kind: MoneyKind.internal,
-    from: 'Gift card GC-8F2A-19D4',
-    to: 'Abiola Martins · SA-1000231',
-    amount: 'SFZ 5,000',
-    ref: 'TXN-2026-112131',
-    provider: 'SchatzApp ledger',
-    when: 'Nov 20, 2026 · 09:12',
-    icon: 'giftcard',
-  ),
-  _Hop(
-    title: 'Schatz transfer',
-    kind: MoneyKind.internal,
-    from: 'Abiola Martins · SA-1000231',
-    to: 'Chinedu Okafor · SA-1000232',
-    amount: 'SFZ 2,500',
-    ref: 'TXN-2026-112301',
-    provider: 'SchatzApp ledger',
-    when: 'Nov 23, 2026 · 10:30',
-    icon: 'transfer',
-    note: 'SFZ 2,500 from this card stays in Abiola Martins\' wallet.',
-  ),
-  _Hop(
-    title: 'Final use: airtime purchase',
-    kind: MoneyKind.service,
-    from: 'Chinedu Okafor · SA-1000232',
-    to: 'MTN Nigeria 0806 •••• 934',
-    amount: 'SFZ 300',
-    ref: 'TXN-2026-112322',
-    provider: 'Reloadly · RLD-88412093',
-    when: 'Nov 23, 2026 · 11:02',
-    icon: 'airtime',
-    note: 'Value left SchatzApp to a third-party provider here.',
-  ),
-];
-
 class _TracePageState extends State<TracePage> {
-  late final _search = TextEditingController(
-    text: widget.initialRef ?? 'GC-8F2A-19D4',
-  );
+  late final _search = TextEditingController(text: widget.initialRef ?? '');
   bool _forward = true;
+  bool _busy = false;
+  String? _reason;
+  Json? _res;
+
+  @override
+  void initState() {
+    super.initState();
+    if ((widget.initialRef ?? '').isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _trace());
+    }
+  }
 
   @override
   void dispose() {
@@ -118,9 +80,112 @@ class _TracePageState extends State<TracePage> {
     super.dispose();
   }
 
+  Future<void> _trace() async {
+    final q = _search.text.trim();
+    if (q.length < 4) {
+      toast(context, 'Enter a reference, gift card code or account number.');
+      return;
+    }
+    // One reason covers every trace on this visit; each trace is logged.
+    _reason ??= await askReason(
+      context,
+      title: 'Why are you tracing this?',
+      message:
+          'Tracing shows money moving between accounts. Your reason is saved with every trace you run on this page.',
+      confirm: 'Trace',
+    );
+    if (_reason == null || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final r = await MoneyRepo.instance.trace(q, _reason!);
+      if (mounted) setState(() => _res = r);
+    } catch (e) {
+      if (mounted) toast(context, friendlyError(e));
+    }
+    if (mounted) setState(() => _busy = false);
+  }
+
+  _Hop _fromTxn(Json t) {
+    final type = '${t['type']}';
+    final meta = asJson(t['metadata']);
+    final me = '${str(t['user_name'])} · ${str(t['user_sfz'], '')}';
+    final other = str(
+      t['counterparty_name'] ??
+          meta['recipientHandle'] ??
+          meta['recipientPhone'] ??
+          meta['recipientEmail'] ??
+          meta['operatorName'],
+      switch (type) {
+        'giftcard_purchase' || 'schatz_purchase' => 'Gift card',
+        'giftcard_received' => 'Gift card',
+        'refund' || 'adjustment' => 'SchatzApp',
+        _ => 'Provider',
+      },
+    );
+    final out = txnIsOut(type);
+    final look = txnLook(type);
+    return _Hop(
+      title: txnLabel(type),
+      kind: txnKind(type),
+      from: out ? me : other,
+      to: out ? other : me,
+      amount:
+          '${amt(n(t['amount']), '${t['currency']}')}${n(t['fee']) > 0 ? ' (fee ${amt(n(t['fee']), '${t['currency']}')})' : ''}',
+      ref: shortRef('${t['reference']}'),
+      provider: str(t['provider'], 'SchatzApp ledger'),
+      when: fmtDateTime(ts(t['created_at'])),
+      icon: look.$1,
+      color: look.$2,
+      status: '${t['status']}',
+      note: meta['failureMessage'] as String? ??
+          (meta['note'] is String && '${meta['note']}' != 'fee'
+              ? 'Note: ${meta['note']}'
+              : meta['note'] == 'fee'
+              ? 'Fee entry for this transfer'
+              : null),
+      onTap: () => showTxnPanel(context, t),
+    );
+  }
+
+  List<_Hop> _hops(Json r) {
+    final hops = <_Hop>[];
+    final tp = asJson(r['topup']);
+    if (tp.isNotEmpty) {
+      hops.add(
+        _Hop(
+          title: 'Wallet top-up (${str(tp['method']).replaceAll('_', ' ')})',
+          kind: MoneyKind.fiatIn,
+          from: 'Bank transfer · ${str(tp['reference'])}',
+          to: str(tp['user']),
+          amount: sfz(n(tp['amount'])),
+          ref: str(tp['reference']),
+          provider: tp['decided_name'] == null
+              ? 'Awaiting approval'
+              : 'Approved by ${tp['decided_name']}',
+          when: fmtDateTime(ts(tp['created_at'])),
+          icon: Icons.add_card_rounded,
+          color: AppColors.success,
+          status: str(tp['status']),
+          note: 'Real money entered SchatzApp here (after confirmation).',
+          onTap: () => context.go('/deposits'),
+        ),
+      );
+    }
+    for (final t in asList(r['steps'])) {
+      hops.add(_fromTxn(t));
+    }
+    return _forward ? hops : hops.reversed.toList();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final hops = _forward ? _chain : _chain.reversed.toList();
+    final r = _res;
+    final hops = r == null ? <_Hop>[] : _hops(r);
+    final gc = r == null ? <String, dynamic>{} : asJson(r['giftcard']);
+    final acct = r == null ? <String, dynamic>{} : asJson(r['account']);
+    final people = <String>{
+      for (final h in hops) ...[h.from.split(' · ').first, h.to.split(' · ').first],
+    }..removeWhere((p) => p.startsWith('Gift') || p.startsWith('Bank') || p == 'Provider' || p == 'SchatzApp');
     return PageBody(
       children: [
         Row(
@@ -163,29 +228,15 @@ class _TracePageState extends State<TracePage> {
           child: LayoutBuilder(
             builder: (context, c) {
               final narrow = c.maxWidth < 760;
-              final field = SizedBox(
-                width: narrow ? c.maxWidth : 420,
-                child: SearchBox(
-                  controller: _search,
-                  hint: 'Transaction reference, gift card ID or account no.',
-                  width: narrow ? c.maxWidth : 420,
-                ),
-              );
               final toggle = SegmentedButton<bool>(
                 segments: const [
                   ButtonSegment(
                     value: true,
-                    label: Text(
-                      'Where it went',
-                      style: TextStyle(fontSize: 12),
-                    ),
+                    label: Text('Where it went', style: TextStyle(fontSize: 12)),
                   ),
                   ButtonSegment(
                     value: false,
-                    label: Text(
-                      'Where it came from',
-                      style: TextStyle(fontSize: 12),
-                    ),
+                    label: Text('Where it came from', style: TextStyle(fontSize: 12)),
                   ),
                 ],
                 selected: {_forward},
@@ -202,7 +253,8 @@ class _TracePageState extends State<TracePage> {
                 children: [
                   const CardHeader(
                     title: 'Trace funds',
-                    subtitle: 'Follow money from its original source through each ledger movement to its final use.',
+                    subtitle:
+                        'Enter a transaction reference, Schatz gift card code, top-up reference or account number.',
                   ),
                   const SizedBox(height: 14),
                   Wrap(
@@ -210,15 +262,16 @@ class _TracePageState extends State<TracePage> {
                     runSpacing: 12,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      field,
+                      SearchBox(
+                        controller: _search,
+                        hint: 'Reference, gift card code or account no.',
+                        width: narrow ? c.maxWidth : 420,
+                      ),
                       toggle,
                       PrimaryButton(
-                        label: 'Trace',
+                        label: _busy ? 'Tracing…' : 'Trace',
                         icon: Icons.account_tree_outlined,
-                        onTap: () => toast(
-                          context,
-                          'Showing the sample chain for ${_search.text}.',
-                        ),
+                        onTap: _busy ? null : _trace,
                       ),
                     ],
                   ),
@@ -228,80 +281,139 @@ class _TracePageState extends State<TracePage> {
           ),
         ),
         const SizedBox(height: 18),
-        const TileGrid(
-          minTileWidth: 200,
-          maxColumns: 4,
-          gap: 18,
-          allowedColumns: [1, 2, 4],
-          children: [
-            _Summary(
-              Icons.login_rounded,
-              AppColors.success,
-              'Original source',
-              '₦50,500 by card',
-              'Paystack · real money in',
+        if (r != null && r['kind'] == 'none')
+          const AppCard(
+            child: EmptyState(
+              'Nothing matches that reference, code or account number.',
+              icon: Icons.search_off_rounded,
             ),
-            _Summary(
-              Icons.route_rounded,
-              AppColors.brand,
-              'Ledger movements',
-              '5 steps',
-              '3 internal, 1 in, 1 service',
-            ),
-            _Summary(
-              Icons.people_alt_outlined,
-              AppColors.info,
-              'Accounts involved',
-              '3 users',
-              'David, Abiola, Chinedu',
-            ),
-            _Summary(
-              Icons.logout_rounded,
-              AppColors.warning,
-              'Final use',
-              'Airtime (MTN)',
-              'Reloadly · SFZ 300',
-            ),
-          ],
-        ),
-        const SizedBox(height: 18),
-        AppCard(
-          padding: 18,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+          ),
+        if (hops.isNotEmpty) ...[
+          TileGrid(
+            minTileWidth: 200,
+            maxColumns: 4,
+            gap: 18,
+            allowedColumns: const [1, 2, 4],
             children: [
-              CardHeader(
-                title: 'Fund flow',
-                subtitle: _forward
-                    ? 'From funding source to final use'
-                    : 'From final use back to funding source',
-                trailing: Wrap(
-                  spacing: 10,
-                  children: [
-                    OutlineButtonBox(
-                      label: 'Add to Case',
-                      icon: Icons.gavel_rounded,
-                      onTap: () => toast(context, 'Cases connect in Phase 5.'),
-                    ),
-                    OutlineButtonBox(
-                      label: 'Export',
-                      icon: Icons.file_download_outlined,
-                      onTap: () =>
-                          toast(context, 'Export connects with the backend.'),
-                    ),
-                  ],
-                ),
+              _Summary(
+                Icons.login_rounded,
+                AppColors.success,
+                'Starts with',
+                (_forward ? hops.first : hops.last).title,
+                (_forward ? hops.first : hops.last).amount,
               ),
-              const SizedBox(height: 18),
-              for (var i = 0; i < hops.length; i++)
-                _HopTile(
-                  hop: hops[i],
-                  step: _forward ? i + 1 : hops.length - i,
-                  last: i == hops.length - 1,
-                ),
+              _Summary(
+                Icons.route_rounded,
+                AppColors.brand,
+                'Ledger movements',
+                '${hops.length} steps',
+                '${hops.where((h) => h.status == 'failed').length} failed',
+              ),
+              _Summary(
+                Icons.people_alt_outlined,
+                AppColors.info,
+                'Accounts involved',
+                '${people.length} ${people.length == 1 ? 'user' : 'users'}',
+                people.take(3).join(', '),
+              ),
+              _Summary(
+                Icons.logout_rounded,
+                AppColors.warning,
+                'Ends with',
+                (_forward ? hops.last : hops.first).title,
+                (_forward ? hops.last : hops.first).to,
+              ),
             ],
           ),
-        ),
+          const SizedBox(height: 18),
+          if (gc.isNotEmpty) ...[
+            AppCard(
+              padding: 18,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  CardHeader(
+                    title: 'Schatz gift card ••••${gc['code_last4']}',
+                    trailing: StatusChip(
+                      cap(str(gc['status'])),
+                      kind: statusChip(str(gc['status'])),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 24,
+                    runSpacing: 8,
+                    children: [
+                      _Meta('Value', amt(n(gc['value']), str(gc['currency'], '')), bold: true),
+                      _Meta('Bought by', str(gc['buyer'])),
+                      _Meta('Delivered', '${str(gc['delivery'])}${gc['recipient_email'] == null ? '' : ' · ${gc['recipient_email']}'}'),
+                      _Meta('Recipient', str(gc['recipient'])),
+                      _Meta('Redeemed by', str(gc['redeemer'], 'Not yet')),
+                      _Meta('Redeemed at', fmtDateTime(ts(gc['redeemed_at']))),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 18),
+          ],
+          AppCard(
+            padding: 18,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                CardHeader(
+                  title: 'Fund flow',
+                  subtitle: _forward
+                      ? 'From funding source to final use'
+                      : 'From final use back to funding source',
+                ),
+                const SizedBox(height: 18),
+                for (var i = 0; i < hops.length; i++)
+                  _HopTile(
+                    hop: hops[i],
+                    step: _forward ? i + 1 : hops.length - i,
+                    last: i == hops.length - 1,
+                  ),
+              ],
+            ),
+          ),
+        ],
+        if (acct.isNotEmpty) ...[
+          AppCard(
+            padding: 18,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                CardHeader(
+                  title: '${str(acct['name'])} · ${str(acct['sfz_no'])}',
+                  subtitle:
+                      'Balance ${sfz(n(acct['sfz_balance']))} · account ${str(acct['status'])}',
+                  trailing: LinkText(
+                    'Open profile',
+                    onTap: () => context.go('/users/${acct['user_id']}'),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                for (final t in asList(acct['recent']))
+                  ActivityRow(
+                    icon: txnLook('${t['type']}').$1,
+                    color: txnLook('${t['type']}').$2,
+                    title: '${txnLabel('${t['type']}')} · ${shortRef('${t['reference']}')}',
+                    amount:
+                        '${txnIsOut('${t['type']}') ? '-' : '+'}${amt(n(t['amount']), '${t['currency']}')}',
+                    time: fmtDateTime(ts(t['created_at'])),
+                    amountColor: txnIsOut('${t['type']}') ? null : AppColors.success,
+                  ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Tap Trace with one of these references to follow it further.',
+                  style: TextStyle(fontSize: 11.5, color: AppColors.textMuted),
+                ),
+              ],
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -373,7 +485,7 @@ class _HopTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ic = txIcon(hop.icon);
+    final ic = (hop.icon, hop.color);
     return IntrinsicHeight(
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -437,6 +549,8 @@ class _HopTile extends StatelessWidget {
                         ),
                       ),
                       MoneyKindTag(hop.kind),
+                      if (hop.status != null)
+                        StatusChip(cap(hop.status!), kind: statusChip(hop.status!)),
                     ],
                   ),
                   const SizedBox(height: 10),
@@ -460,7 +574,10 @@ class _HopTile extends StatelessWidget {
                     runSpacing: 6,
                     children: [
                       _Meta('Amount', hop.amount, bold: true),
-                      _Meta('Reference', hop.ref, color: AppColors.brand),
+                      InkWell(
+                        onTap: hop.onTap,
+                        child: _Meta('Reference', hop.ref, color: AppColors.brand),
+                      ),
                       _Meta('Provider', hop.provider),
                       _Meta('Time', hop.when),
                     ],
@@ -515,10 +632,12 @@ class _Party extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final name = text.split('·').first.trim();
-    final isPerson =
-        !name.startsWith('Gift') &&
-        !name.startsWith('Visa') &&
-        !name.startsWith('MTN');
+    final isPerson = !name.startsWith('Gift') &&
+        !name.startsWith('Bank') &&
+        !name.startsWith('SchatzApp') &&
+        !name.startsWith('+') &&
+        !name.contains('@') &&
+        !RegExp(r'^[0-9]').hasMatch(name);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
       decoration: BoxDecoration(

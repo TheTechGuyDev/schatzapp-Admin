@@ -1,8 +1,15 @@
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/session.dart';
+import '../../data/live/admin_repo.dart' show friendlyError;
+import '../../data/live/fmt.dart';
+import '../../data/live/money_repo.dart';
+import '../../data/live/users_repo.dart' show Json, asJson, asList;
 import '../../data/sample_finance.dart' show MoneyKind;
 import '../../theme/app_colors.dart';
 import '../../widgets/avatar.dart';
+import '../../widgets/charts.dart' show groupDigits;
 import '../../widgets/kit.dart';
 import '../../widgets/money.dart';
 import '../../widgets/page_body.dart';
@@ -10,10 +17,8 @@ import '../../widgets/table.dart';
 import '../../widgets/ui.dart';
 import '../users/user_widgets.dart' show toast;
 
-/// Deposits & Top-ups (wallet_topups): card and bank-transfer top-ups that
-/// turn real money into Schatz. Bank transfers are confirmed by two admins
-/// before Schatz is credited. Shows the bank account users pay into
-/// (bank_transfer_settings).
+/// Deposits & Top-ups (live, wallet_topups). A top-up is credited only after
+/// two different admins confirm the money arrived; the server enforces this.
 class DepositsPage extends StatefulWidget {
   const DepositsPage({super.key});
 
@@ -21,130 +26,121 @@ class DepositsPage extends StatefulWidget {
   State<DepositsPage> createState() => _DepositsPageState();
 }
 
-class _Topup {
-  const _Topup(
-    this.ref,
-    this.user,
-    this.method,
-    this.paid,
-    this.schatz,
-    this.status,
-    this.time, {
-    this.proof = false,
-    this.firstApprover,
-  });
-
-  final String ref;
-  final String user;
-  final String method;
-  final String paid;
-  final String schatz;
-  final String status;
-  final String time;
-  final bool proof;
-  final String? firstApprover;
-}
-
-const _rows = [
-  _Topup(
-    'TOP-2026-55210',
-    'John Okafor',
-    'Bank transfer',
-    '₦50,000',
-    'SFZ 50,000',
-    'Awaiting confirmation',
-    '10 mins ago',
-    proof: true,
-  ),
-  _Topup(
-    'TOP-2026-55209',
-    'Emily Johnson',
-    'Bank transfer',
-    '₦120,000',
-    'SFZ 120,000',
-    'Awaiting 2nd approval',
-    '25 mins ago',
-    proof: true,
-    firstApprover: 'Michael Uche',
-  ),
-  _Topup(
-    'TOP-2026-55208',
-    'David Brown',
-    'Card',
-    '₦5,000',
-    'SFZ 5,000',
-    'Successful',
-    '32 mins ago',
-  ),
-  _Topup(
-    'TOP-2026-55207',
-    'Sarah Collins',
-    'Card',
-    '₦5,000',
-    'SFZ 5,000',
-    'Failed',
-    '1 hour ago',
-  ),
-  _Topup(
-    'TOP-2026-55206',
-    'Olivia Anderson',
-    'Gift card',
-    '—',
-    'SFZ 25,000',
-    'Successful',
-    '2 hours ago',
-  ),
-  _Topup(
-    'TOP-2026-55205',
-    'Temi Adeyemi',
-    'Bank transfer',
-    '₦30,000',
-    'SFZ 30,000',
-    'Rejected',
-    '3 hours ago',
-  ),
-  _Topup(
-    'TOP-2026-55204',
-    'James Wilson',
-    'Card',
-    '₦10,000',
-    'SFZ 10,000',
-    'Successful',
-    '5 hours ago',
-  ),
-];
+String _label(Json t) => switch ('${t['status']}') {
+  'pending' => t['first_approved_by'] == null
+      ? 'Awaiting confirmation'
+      : 'Awaiting 2nd approval',
+  'completed' => 'Successful',
+  'rejected' => 'Rejected',
+  _ => cap('${t['status']}'),
+};
 
 ChipKind _kind(String s) => switch (s) {
   'Successful' => ChipKind.success,
-  'Failed' || 'Rejected' => ChipKind.danger,
+  'Rejected' => ChipKind.danger,
   'Awaiting 2nd approval' => ChipKind.brand,
   _ => ChipKind.warning,
 };
 
 class _DepositsPageState extends State<DepositsPage> {
   int _tab = 0;
+  int _page = 1;
+  static const _perPage = 20;
+  String _q = '';
+  Json _d = {};
+  bool _loading = true;
+  String? _error;
 
-  static const _tabs = [
-    'All Top-ups',
-    'Awaiting Confirmation (2)',
-    'Successful',
-    'Failed / Rejected',
-  ];
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
 
-  List<_Topup> get _list => _rows.where((t) {
-    return switch (_tab) {
-      1 => t.status.startsWith('Awaiting'),
-      2 => t.status == 'Successful',
-      3 => t.status == 'Failed' || t.status == 'Rejected',
-      _ => true,
-    };
-  }).toList();
+  Future<void> _load() async {
+    setState(() => _error = null);
+    try {
+      final d = await MoneyRepo.instance.deposits();
+      if (mounted) {
+        setState(() {
+          _d = d;
+          _loading = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = friendlyError(e);
+          _loading = false;
+        });
+      }
+    }
+  }
 
-  void _open(_Topup t) {
+  List<Json> get _list {
+    final q = _q.toLowerCase();
+    return asList(_d['rows']).where((t) {
+      final ok = switch (_tab) {
+        1 => t['status'] == 'pending',
+        2 => t['status'] == 'completed',
+        3 => t['status'] == 'rejected',
+        _ => true,
+      };
+      if (!ok) return false;
+      if (q.isEmpty) return true;
+      return [t['reference'], t['user_name'], t['email'], t['sfz_no'], t['account_no'], t['phone']]
+          .any((v) => '${v ?? ''}'.toLowerCase().contains(q));
+    }).toList();
+  }
+
+  Future<void> _decide(Json t, bool approve) async {
+    final first = t['first_approved_by'] == null;
+    final amount = sfz(n(t['amount_schatz']));
+    final r = await askReason(
+      context,
+      title: approve
+          ? (first ? 'Confirm money received' : 'Give 2nd approval and credit')
+          : 'Reject top-up',
+      message: approve
+          ? (first
+                ? 'Confirm the payment for $amount arrived in the bank account. A second admin must also approve before anything is credited.'
+                : 'Second approval: $amount will be credited to ${str(t['user_name'])} now. You cannot give both approvals yourself.')
+          : 'No Schatz will be credited for ${t['reference']}.',
+      confirm: approve ? (first ? 'Confirm' : 'Approve and credit') : 'Reject',
+      danger: !approve,
+      hint: approve
+          ? 'What you checked, e.g. "Seen on bank statement 29 Nov, sender J Okafor"'
+          : 'Why it is rejected',
+    );
+    if (r == null || !mounted) return;
+    try {
+      await MoneyRepo.instance.depositDecide('${t['id']}', approve, r);
+      if (mounted) {
+        toast(
+          context,
+          !approve
+              ? 'Top-up rejected'
+              : first
+              ? 'First approval recorded'
+              : '$amount credited',
+        );
+      }
+      _load();
+    } catch (e) {
+      if (mounted) toast(context, friendlyError(e));
+    }
+  }
+
+  void _open(Json t) {
+    final label = _label(t);
+    final me = AdminSession.instance.userId;
+    final canAct = t['status'] == 'pending' &&
+        AdminSession.instance.can('deposits.approve');
+    final iConfirmed = t['first_approved_by'] == me;
     showSidePanel<void>(
       context,
-      title: t.ref,
-      subtitle: '${t.method} top-up by ${t.user}',
+      title: str(t['reference']),
+      subtitle: '${cap(str(t['method']).replaceAll('_', ' '))} top-up by ${str(t['user_name'])}',
       body: (ctx) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -152,113 +148,108 @@ class _DepositsPageState extends State<DepositsPage> {
           Wrap(
             spacing: 8,
             children: [
-              StatusChip(t.status, kind: _kind(t.status)),
+              StatusChip(label, kind: _kind(label)),
               const MoneyKindTag(MoneyKind.fiatIn),
             ],
           ),
           const PanelSection('Payment'),
-          InfoLine('Amount paid (real money)', t.paid),
-          InfoLine('Schatz to credit', t.schatz),
-          InfoLine('Method', t.method),
-          InfoLine('Submitted', t.time),
-          if (t.method == 'Bank transfer') ...[
-            const InfoLine('Paid into', 'Providus Bank · SchatzApp Ltd'),
-            const InfoLine('Sender name', 'JOHN OKAFOR'),
-            const InfoLine('Bank narration', 'SCZ-1004-2231'),
-          ],
-          if (t.proof) ...[
-            const PanelSection('Proof of payment'),
-            Container(
-              height: 160,
-              decoration: BoxDecoration(
-                color: AppColors.background,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: AppColors.border),
-              ),
-              alignment: Alignment.center,
-              child: const Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.receipt_long_rounded,
-                    size: 34,
-                    color: AppColors.grey,
-                  ),
-                  SizedBox(height: 6),
-                  Text(
-                    'transfer_receipt.jpg',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: AppColors.textSecondary,
-                    ),
-                  ),
-                ],
+          InfoLine('Schatz to credit', sfz(n(t['amount_schatz']))),
+          InfoLine('Method', cap(str(t['method']).replaceAll('_', ' '))),
+          InfoLine('Reference (bank narration)', str(t['reference'])),
+          InfoLine('Submitted', fmtDateTime(ts(t['created_at']))),
+          if (n(t['same_amount_24h']) > 0)
+            InfoLine(
+              'Other top-ups within 24h',
+              '${t['same_amount_24h']}',
+              valueWidget: Text(
+                '${t['same_amount_24h']} (check for duplicates)',
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.warning,
+                ),
               ),
             ),
-          ],
+          const PanelSection('User'),
+          InfoLine('Name', str(t['user_name'])),
+          InfoLine('SFZ no.', str(t['sfz_no'])),
+          InfoLine('Top-up account no.', str(t['account_no'])),
+          InfoLine('Email', str(t['email'])),
+          InfoLine('Phone', str(t['phone'])),
+          InfoLine('KYC', cap(str(t['kyc']).replaceAll('_', ' '))),
+          InfoLine('Account', cap(str(t['account_status']))),
           const PanelSection('Approvals'),
-          TimelineEntry(title: 'Top-up submitted', by: t.user, time: t.time),
-          if (t.firstApprover != null)
+          TimelineEntry(
+            title: 'Top-up submitted in the app',
+            by: str(t['user_name']),
+            time: fmtDateTime(ts(t['created_at'])),
+          ),
+          if (t['first_approved_by'] != null)
             TimelineEntry(
               title: 'First approval: money seen in bank account',
-              by: t.firstApprover!,
-              time: '15 mins ago',
+              by: str(t['first_approved_name']),
+              time: fmtDateTime(ts(t['first_approved_at'])),
+              note: str(t['first_approval_note'], ''),
               color: AppColors.success,
-              last: true,
-            )
-          else
-            const TimelineEntry(
-              title: 'Waiting for the first approval',
+              last: t['status'] == 'pending',
+            ),
+          if (t['status'] == 'pending')
+            TimelineEntry(
+              title: t['first_approved_by'] == null
+                  ? 'Waiting for the first approval'
+                  : 'Waiting for a second admin',
               by: 'Finance',
               time: 'now',
               color: AppColors.warning,
               last: true,
+            )
+          else
+            TimelineEntry(
+              title: t['status'] == 'completed'
+                  ? 'Second approval: Schatz credited'
+                  : 'Rejected',
+              by: str(t['decided_name'], 'Before approvals were required'),
+              time: fmtDateTime(ts(t['decided_at'] ?? t['created_at'])),
+              note: t['decision_note'] as String?,
+              color: t['status'] == 'completed' ? AppColors.success : AppColors.danger,
+              last: true,
             ),
+          if (canAct && iConfirmed) ...[
+            const SizedBox(height: 10),
+            const Text(
+              'You gave the first approval, so a different admin must give the second.',
+              style: TextStyle(fontSize: 12, color: AppColors.info),
+            ),
+          ],
         ],
       ),
-      actions: t.status.startsWith('Awaiting')
+      actions: canAct
           ? (ctx) => [
               OutlineButtonBox(
+                label: 'Open profile',
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  context.go('/users/${t['user_id']}');
+                },
+              ),
+              OutlineButtonBox(
                 label: 'Reject',
-                onTap: () async {
-                  final r = await askReason(
-                    context,
-                    title: 'Reject top-up',
-                    message:
-                        'No Schatz will be credited. The user is told why.',
-                    confirm: 'Reject',
-                    danger: true,
-                  );
-                  if (r != null && mounted) toast(context, 'Top-up rejected');
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  _decide(t, false);
                 },
               ),
-              PrimaryButton(
-                label: t.firstApprover == null
-                    ? 'Confirm money received'
-                    : 'Give 2nd approval and credit',
-                icon: Icons.check_rounded,
-                onTap: () async {
-                  final ok = await askSecurity(
-                    context,
-                    title: 'Confirm bank deposit',
-                    message: t.firstApprover == null
-                        ? 'Confirm ${t.paid} arrived in the bank account. A '
-                              'second admin must also approve before '
-                              '${t.schatz} is credited.'
-                        : 'Second approval: ${t.schatz} will be credited to '
-                              '${t.user}. You cannot approve a top-up you '
-                              'confirmed yourself.',
-                  );
-                  if (ok && mounted) {
-                    toast(
-                      context,
-                      t.firstApprover == null
-                          ? 'First approval recorded'
-                          : '${t.schatz} credited',
-                    );
-                  }
-                },
-              ),
+              if (!iConfirmed)
+                PrimaryButton(
+                  label: t['first_approved_by'] == null
+                      ? 'Confirm money received'
+                      : 'Give 2nd approval and credit',
+                  icon: Icons.check_rounded,
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    _decide(t, true);
+                  },
+                ),
             ]
           : null,
     );
@@ -266,45 +257,57 @@ class _DepositsPageState extends State<DepositsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final rows = _list;
+    final s = asJson(_d['stats']);
+    final bank = asJson(_d['bank']);
+    final all = _list;
+    final last = (all.length / _perPage).ceil().clamp(1, 1 << 20);
+    final page = _page.clamp(1, last);
+    final rows = all.skip((page - 1) * _perPage).take(_perPage).toList();
+    final byMethod = <String, double>{};
+    for (final t in asList(_d['rows'])) {
+      if (t['status'] != 'completed') continue;
+      final m = cap(str(t['method']).replaceAll('_', ' '));
+      byMethod[m] = (byMethod[m] ?? 0) + n(t['amount_schatz']);
+    }
+    String v(String k) => _d.isEmpty ? '—' : groupDigits(n(s[k]));
+    final iban = str(bank['iban'], '');
     return PageBody(
       children: [
-        const TileGrid(
+        TileGrid(
           minTileWidth: 200,
           maxColumns: 4,
           gap: 18,
-          allowedColumns: [1, 2, 4],
+          allowedColumns: const [1, 2, 4],
           children: [
             StatCard(
-              label: 'Top-ups Today',
-              value: '₦3.18M',
-              change: '412 top-ups',
-              icon: Icons.add_card_rounded,
-              color: AppColors.success,
-              background: AppColors.successSoft,
-              spark: [2, 2.4, 2.8, 3, 2.9, 3.4, 3.8, 4.2],
-            ),
-            StatCard(
               label: 'Awaiting Confirmation',
-              value: '2',
-              change: '₦170,000 pending',
+              value: v('pending'),
+              change: '${sfz(n(s['pending_sfz']))} pending',
               icon: Icons.hourglass_top_rounded,
               color: AppColors.warning,
               background: AppColors.warningSoft,
               positive: false,
             ),
             StatCard(
-              label: 'Card Success Rate',
-              value: '96.9%',
-              change: '0.6% better',
-              icon: Icons.credit_score_outlined,
+              label: 'Credited Today',
+              value: v('approved_today'),
+              change: 'top-ups approved',
+              icon: Icons.add_card_rounded,
+              color: AppColors.success,
+              background: AppColors.successSoft,
+            ),
+            StatCard(
+              label: 'Credited (30d)',
+              value: _d.isEmpty ? '—' : sfz(n(s['approved_30d_sfz'])),
+              change: '${v('total')} top-ups in total',
+              icon: Icons.account_balance_outlined,
               color: AppColors.brand,
               background: AppColors.brandSoft,
             ),
             StatCard(
-              label: 'Failed / Rejected',
-              value: '38',
-              change: 'today',
+              label: 'Rejected (30d)',
+              value: v('rejected_30d'),
+              change: 'no Schatz credited',
               icon: Icons.money_off_rounded,
               color: AppColors.danger,
               background: AppColors.dangerSoft,
@@ -315,37 +318,45 @@ class _DepositsPageState extends State<DepositsPage> {
         const SizedBox(height: 18),
         MainSideLayout(
           main: TableCard(
-            tabs: _tabs,
+            tabs: [
+              'All Top-ups',
+              'Awaiting Confirmation (${n(s['pending']).toInt()})',
+              'Successful',
+              'Rejected',
+            ],
             tab: _tab,
-            onTab: (i) => setState(() => _tab = i),
-            toolbar: const [
-              OutlineButtonBox(
-                label: 'Export',
-                icon: Icons.file_download_outlined,
-                trailingChevron: true,
-              ),
+            onTab: (i) => setState(() {
+              _tab = i;
+              _page = 1;
+            }),
+            toolbar: [
+              OutlineButtonBox(label: 'Refresh', icon: Icons.refresh_rounded, onTap: _load),
             ],
-            filters: const [
+            filters: [
               SearchBox(
-                hint: 'Search reference, user or narration',
+                hint: 'Search reference, user or account no.',
                 width: 280,
+                onChanged: (q) => setState(() {
+                  _q = q.trim();
+                  _page = 1;
+                }),
               ),
             ],
+            checkbox: false,
             cols: const [
               Col('Reference', 15),
-              Col('User', 17),
-              Col('Method', 12),
-              Col('Paid', 11),
-              Col('Schatz', 12),
-              Col('Status', 15),
-              Col('Time', 10),
+              Col('User', 19),
+              Col('Method', 13),
+              Col('Schatz', 13),
+              Col('Status', 17),
+              Col('Submitted', 13),
             ],
             onRowTap: (i) => _open(rows[i]),
             rows: [
               for (final t in rows)
                 [
                   Text(
-                    t.ref,
+                    str(t['reference']),
                     style: const TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
@@ -354,45 +365,45 @@ class _DepositsPageState extends State<DepositsPage> {
                   ),
                   Row(
                     children: [
-                      Avatar(name: t.user, size: 26),
+                      Avatar(name: str(t['user_name'], '?'), size: 26),
                       const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          t.user,
-                          style: const TextStyle(fontSize: 12),
-                        ),
-                      ),
+                      Expanded(child: TwoLine(str(t['user_name']), str(t['sfz_no'], ''))),
                     ],
                   ),
-                  TintTag(t.method, switch (t.method) {
-                    'Card' => AppColors.brand,
-                    'Bank transfer' => AppColors.info,
-                    _ => AppColors.pink,
-                  }),
+                  TintTag(
+                    cap(str(t['method']).replaceAll('_', ' ')),
+                    t['method'] == 'bank_transfer' ? AppColors.info : AppColors.brand,
+                  ),
                   Text(
-                    t.paid,
+                    sfz(n(t['amount_schatz'])),
                     style: const TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
                       color: AppColors.success,
                     ),
                   ),
-                  Text(t.schatz, style: const TextStyle(fontSize: 12)),
-                  StatusChip(t.status, kind: _kind(t.status)),
-                  Text(t.time, style: const TextStyle(fontSize: 11.5)),
+                  StatusChip(_label(t), kind: _kind(_label(t))),
+                  Text(ago(ts(t['created_at'])), style: const TextStyle(fontSize: 11.5)),
                 ],
             ],
             narrowRow: (i) => NarrowRow(
-              leading: Avatar(name: rows[i].user, size: 36),
-              title: '${rows[i].user} · ${rows[i].paid}',
-              subtitle: '${rows[i].method} · ${rows[i].ref}',
-              trailing: StatusChip(rows[i].status, kind: _kind(rows[i].status)),
+              leading: Avatar(name: str(rows[i]['user_name'], '?'), size: 36),
+              title: '${str(rows[i]['user_name'])} · ${sfz(n(rows[i]['amount_schatz']))}',
+              subtitle: '${cap(str(rows[i]['method']).replaceAll('_', ' '))} · ${rows[i]['reference']}',
+              trailing: StatusChip(_label(rows[i]), kind: _kind(_label(rows[i]))),
             ),
+            empty: _loading ? 'Loading…' : (_error ?? 'No top-ups here.'),
             footerNote:
-                'Bank transfers need two different admins: one confirms the '
-                'money arrived, a second approves the credit.',
-            pageInfo: 'Showing 1 to ${rows.length} of 18,214 top-ups',
-            lastPage: 1822,
+                'Two different admins are needed: one confirms the money arrived, '
+                'a second approves the credit. Top-ups made before approvals were '
+                'required show as successful without approvers.',
+            pageInfo: all.isEmpty
+                ? 'No results'
+                : 'Showing ${(page - 1) * _perPage + 1} to ${(page - 1) * _perPage + rows.length} of ${all.length} top-ups',
+            lastPage: last,
+            page: page,
+            perPage: '$_perPage / page',
+            onPage: (p) => setState(() => _page = p),
           ),
           side: SideStack(
             children: [
@@ -401,37 +412,35 @@ class _DepositsPageState extends State<DepositsPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    CardHeader(
+                    const CardHeader(
                       title: 'Bank Transfer Account',
                       subtitle: 'Shown to users in the app',
-                      trailing: LinkText(
-                        'Edit',
-                        onTap: () => askSecurity(
-                          context,
-                          title: 'Change bank account',
-                          message:
-                              'Changing where users send money is a critical '
-                              'setting. A second Super Admin must approve it.',
-                        ),
-                      ),
                     ),
                     const SizedBox(height: 8),
-                    const InfoLine('Account name', 'SchatzApp Ltd'),
-                    const InfoLine('Bank', 'Providus Bank'),
-                    const InfoLine('Account / IBAN', '•••• 4410'),
-                    const InfoLine('Currency', 'NGN'),
+                    InfoLine('Account name', str(bank['account_name'])),
+                    InfoLine('Bank', str(bank['bank_name'])),
+                    InfoLine(
+                      'Account / IBAN',
+                      iban.length > 4 ? '•••• ${iban.substring(iban.length - 4)}' : str(iban),
+                    ),
+                    InfoLine('Currency', str(bank['currency'])),
+                    InfoLine('Last changed', fmtDate(ts(bank['updated_at']))),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'Changing this account needs two Super Admins. That approval flow arrives with Phase 6.',
+                      style: TextStyle(fontSize: 11.5, color: AppColors.textMuted),
+                    ),
                   ],
                 ),
               ),
               const SizedBox(height: 18),
-              const DonutCard(
-                title: 'Top-ups by Method',
-                centerTop: '₦88.2M',
-                centerBottom: 'November',
+              DonutCard(
+                title: 'Credited by Method',
+                centerTop: sfz(byMethod.values.fold<double>(0, (a, b) => a + b)).replaceAll('.00', ''),
+                centerBottom: 'all time',
                 items: [
-                  ('Card', 52.4, AppColors.brand),
-                  ('Bank transfer', 28.1, AppColors.info),
-                  ('Gift card', 7.7, AppColors.pink),
+                  for (final (i, e) in byMethod.entries.indexed)
+                    (e.key, e.value, [AppColors.info, AppColors.brand, AppColors.pink][i % 3]),
                 ],
               ),
             ],
