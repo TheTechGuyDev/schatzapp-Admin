@@ -146,6 +146,9 @@ class TableCard extends StatelessWidget {
     this.footerNote,
     this.pageInfo,
     this.lastPage = 1,
+    this.page = 1,
+    this.onPage,
+    this.perPage = '10 / page',
     this.checkbox = true,
   });
 
@@ -164,6 +167,9 @@ class TableCard extends StatelessWidget {
   final String? footerNote;
   final String? pageInfo;
   final int lastPage;
+  final int page;
+  final ValueChanged<int>? onPage;
+  final String perPage;
   final bool checkbox;
 
   @override
@@ -278,7 +284,13 @@ class TableCard extends StatelessWidget {
                   ),
                 ),
               if (pageInfo != null)
-                PaginationBar(info: pageInfo!, lastPage: lastPage)
+                PaginationBar(
+                  info: pageInfo!,
+                  lastPage: lastPage,
+                  page: page,
+                  onPage: onPage,
+                  perPage: perPage,
+                )
               else
                 const SizedBox(height: 14),
             ],

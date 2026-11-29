@@ -416,7 +416,14 @@ class PaginationBar extends StatelessWidget {
             ),
           ),
         );
-    final shown = <int>{1, 2, 3, lastPage}.where((p) => p <= lastPage).toList()
+    final shown = <int>{
+      1,
+      if (page <= 2) ...[2, 3],
+      page - 1,
+      page,
+      page + 1,
+      lastPage,
+    }.where((p) => p >= 1 && p <= lastPage).toList()
       ..sort();
     final pages = Wrap(
       spacing: 8,

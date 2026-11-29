@@ -1,18 +1,26 @@
-import 'package:material_ui/material_ui.dart';
+import 'dart:async';
+import 'dart:convert';
+import 'dart:js_interop';
 
+import 'package:material_ui/material_ui.dart';
+import 'package:web/web.dart' as web;
+
+import '../../core/session.dart';
+import '../../data/live/admin_repo.dart' show friendlyError;
+import '../../data/live/audit_repo.dart';
 import '../../theme/app_colors.dart';
 import '../../widgets/avatar.dart';
 import '../../widgets/kit.dart';
+import '../../widgets/charts.dart' show groupDigits;
 import '../../widgets/money.dart';
 import '../../widgets/page_body.dart';
 import '../../widgets/table.dart';
 import '../../widgets/ui.dart';
 import '../users/user_widgets.dart' show toast;
 
-/// Audit Logs (approved design): every admin action with who, role, what,
-/// when, IP, device, previous and new value, reason and related records.
-/// Append-only: nobody (Super Admin included) can edit or delete entries,
-/// and each entry is chained to the previous one so tampering is visible.
+/// Audit Logs (live): every admin action with who, role, what, when, IP,
+/// device, previous and new value, reason and related records. The log is
+/// append-only and hash-chained; this page can only read it.
 class AuditLogsPage extends StatefulWidget {
   const AuditLogsPage({super.key});
 
@@ -20,278 +28,313 @@ class AuditLogsPage extends StatefulWidget {
   State<AuditLogsPage> createState() => _AuditLogsPageState();
 }
 
-class _Log {
-  const _Log({
-    required this.time,
-    required this.admin,
-    required this.role,
-    required this.action,
-    required this.actionSub,
-    required this.icon,
-    required this.color,
-    required this.module,
-    required this.description,
-    required this.detail,
-    required this.ip,
-    required this.location,
-    required this.device,
-    required this.status,
-    this.before,
-    this.after,
-    this.reason,
-    this.user,
-    this.txn,
-  });
-
-  final String time;
-  final String admin;
-  final String role;
-  final String action;
-  final String actionSub;
-  final IconData icon;
-  final Color color;
-  final String module;
-  final String description;
-  final String detail;
-  final String ip;
-  final String location;
-  final String device;
-  final String status;
-  final String? before;
-  final String? after;
-  final String? reason;
-  final String? user;
-  final String? txn;
+(IconData, Color) _look(AuditEntry l) {
+  if (l.status == 'failed') return (Icons.gpp_bad_outlined, AppColors.danger);
+  return switch (l.module) {
+    'Security' => (Icons.shield_outlined, AppColors.info),
+    'Roles & Permissions' => (
+      Icons.admin_panel_settings_outlined,
+      AppColors.brand,
+    ),
+    'Users' => (Icons.manage_accounts_outlined, AppColors.teal),
+    'KYC Verification' => (Icons.verified_outlined, AppColors.success),
+    'Wallets' || 'Transactions' || 'Deposits' => (
+      Icons.account_balance_wallet_outlined,
+      AppColors.warning,
+    ),
+    'Reports' || 'Finance' || 'Audit Logs' => (
+      Icons.insert_chart_outlined_rounded,
+      AppColors.info,
+    ),
+    'System' => (Icons.dns_outlined, AppColors.textSecondary),
+    _ => (Icons.assignment_outlined, AppColors.brand),
+  };
 }
 
-const _logs = [
-  _Log(
-    time: 'Nov 27, 2026 10:30:45 AM',
-    admin: 'Kesta Wealth',
-    role: 'Super Administrator',
-    action: 'Created Admin',
-    actionSub: 'New admin invited',
-    icon: Icons.person_add_alt_outlined,
-    color: AppColors.success,
-    module: 'Roles & Permissions',
-    description: 'Invited "Bola Ade" as Technical',
-    detail: 'Admin ID: ADM-000124',
-    ip: '197.210.45.12',
-    location: 'Lagos, NG',
-    device: 'Chrome 131 · Windows 11',
-    status: 'Success',
-    after: 'role = Technical',
-    reason: 'New hire for infrastructure monitoring',
-  ),
-  _Log(
-    time: 'Nov 27, 2026 10:15:22 AM',
-    admin: 'Emily Johnson',
-    role: 'KYC & Verification',
-    action: 'Updated KYC Status',
-    actionSub: 'User KYC approved',
-    icon: Icons.verified_outlined,
-    color: AppColors.success,
-    module: 'KYC Verification',
-    description: 'Approved KYC for "David Brown"',
-    detail: 'KYC ID: KYC-000987',
-    ip: '41.88.23.67',
-    location: 'Abuja, NG',
-    device: 'Edge 131 · Windows 10',
-    status: 'Success',
-    before: 'kyc_status = pending',
-    after: 'kyc_status = verified',
-    reason: 'ID and selfie match, address proof valid',
-    user: 'SCZ-1003-9921',
-  ),
-  _Log(
-    time: 'Nov 27, 2026 09:58:11 AM',
-    admin: 'Michael Uche',
-    role: 'Investigation',
-    action: 'Viewed Investigation',
-    actionSub: 'Opened investigation profile',
-    icon: Icons.manage_search_rounded,
-    color: AppColors.brand,
-    module: 'Users',
-    description: 'Opened investigation tab of "John Okafor"',
-    detail: 'Case: DSP-2026-00412',
-    ip: '105.112.45.89',
-    location: 'Abuja, NG',
-    device: 'Chrome 131 · macOS',
-    status: 'Success',
-    user: 'SCZ-1004-2231',
-  ),
-  _Log(
-    time: 'Nov 27, 2026 09:32:08 AM',
-    admin: 'Linda Emmanuel',
-    role: 'Customer Support',
-    action: 'Requested Adjustment',
-    actionSub: 'Wallet credit requested',
-    icon: Icons.account_balance_wallet_outlined,
-    color: AppColors.warning,
-    module: 'Wallets',
-    description: 'Requested SFZ 2,000 refund for "James Wilson"',
-    detail: 'Awaiting Finance approval',
-    ip: '197.210.45.12',
-    location: 'Lagos, NG',
-    device: 'Chrome 131 · Windows 11',
-    status: 'Pending',
-    after: 'adjustment_request = +SFZ 2,000',
-    reason: 'Airtime failed at Reloadly (RLD-88310021)',
-    user: 'SCZ-1000-8812',
-    txn: 'AIR-2026-90114',
-  ),
-  _Log(
-    time: 'Nov 27, 2026 09:10:55 AM',
-    admin: 'James Wilson',
-    role: 'Finance',
-    action: 'Viewed Finance Report',
-    actionSub: 'Finance Overview opened',
-    icon: Icons.insert_chart_outlined_rounded,
-    color: AppColors.info,
-    module: 'Reports',
-    description: 'Viewed November Finance Overview',
-    detail: 'Company-wide figures',
-    ip: '102.88.15.90',
-    location: 'Port Harcourt, NG',
-    device: 'Safari 18 · macOS',
-    status: 'Success',
-  ),
-  _Log(
-    time: 'Nov 27, 2026 08:45:31 AM',
-    admin: 'Sarah Johnson',
-    role: 'Customer Support',
-    action: 'Restricted Wallet',
-    actionSub: 'Outgoing transfers blocked',
-    icon: Icons.lock_outline_rounded,
-    color: AppColors.danger,
-    module: 'Wallets',
-    description: 'Restricted wallet of "David Brown"',
-    detail: 'Wallet ID: WAL-000321',
-    ip: '41.89.23.67',
-    location: 'London, UK',
-    device: 'Chrome 131 · Windows 11',
-    status: 'Success',
-    before: 'wallet_status = active',
-    after: 'wallet_status = restricted_out',
-    reason: 'Suspected account takeover (DSP-2026-00410)',
-    user: 'SCZ-1003-9921',
-  ),
-  _Log(
-    time: 'Nov 27, 2026 08:21:44 AM',
-    admin: 'Unknown',
-    role: '—',
-    action: 'Failed Login Attempt',
-    actionSub: 'Invalid authenticator code',
-    icon: Icons.gpp_bad_outlined,
-    color: AppColors.danger,
-    module: 'Security',
-    description: 'Failed admin login for "ada@schatzapp.com"',
-    detail: 'Reason: wrong 6-digit code (3rd try)',
-    ip: '177.54.12.33',
-    location: 'New York, US',
-    device: 'Firefox 132 · Linux',
-    status: 'Failed',
-  ),
-  _Log(
-    time: 'Nov 27, 2026 07:59:03 AM',
-    admin: 'Kesta Wealth',
-    role: 'Super Administrator',
-    action: 'Approved Promotion',
-    actionSub: '1st approval given',
-    icon: Icons.shield_rounded,
-    color: AppColors.brand,
-    module: 'Roles & Permissions',
-    description: 'Approved promotion of "Michael Uche" (1 of 2)',
-    detail: 'Request: SAR-0007',
-    ip: '197.210.45.12',
-    location: 'Lagos, NG',
-    device: 'Chrome 131 · Windows 11',
-    status: 'Success',
-    reason: 'Leads investigations, needs full access',
-  ),
-  _Log(
-    time: 'Nov 27, 2026 06:47:55 AM',
-    admin: 'System',
-    role: 'Automated',
-    action: 'Retention Job',
-    actionSub: 'Anonymised expired records',
-    icon: Icons.auto_delete_outlined,
-    color: AppColors.textSecondary,
-    module: 'System',
-    description: 'Anonymised 214 device logs older than 2 years',
-    detail: '4 records skipped (legal hold)',
-    ip: 'Internal',
-    location: '—',
-    device: 'pg_cron',
-    status: 'Success',
-  ),
+Color _moduleColor(int i) => const [
+  AppColors.brand,
+  AppColors.success,
+  AppColors.info,
+  AppColors.warning,
+  AppColors.danger,
+  AppColors.grey,
+][i % 6];
+
+ChipKind _statusKind(String s) => switch (s) {
+  'success' => ChipKind.success,
+  'pending' => ChipKind.warning,
+  'info' => ChipKind.info,
+  _ => ChipKind.danger,
+};
+
+String _cap(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
+
+const _monthNames = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
 ];
 
+String _stamp(DateTime t) {
+  final h = t.hour % 12 == 0 ? 12 : t.hour % 12;
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${_monthNames[t.month - 1]} ${t.day}, ${t.year}\n'
+      '$h:${two(t.minute)}:${two(t.second)} ${t.hour < 12 ? 'AM' : 'PM'}';
+}
+
+String _ago(DateTime t) {
+  final d = DateTime.now().difference(t);
+  if (d.inMinutes < 1) return 'now';
+  if (d.inMinutes < 60) return '${d.inMinutes}m ago';
+  if (d.inHours < 24) return '${d.inHours}h ago';
+  return '${d.inDays}d ago';
+}
+
+String _pretty(Object? v) {
+  if (v == null) return '—';
+  if (v is Map || v is List) {
+    return const JsonEncoder.withIndent('  ').convert(v);
+  }
+  return '$v';
+}
+
+String _short(String? h) => h == null || h.length < 16
+    ? (h ?? '—')
+    : '${h.substring(0, 10)}…${h.substring(h.length - 8)}';
+
 class _AuditLogsPageState extends State<AuditLogsPage> {
+  final _repo = AuditRepo.instance;
+
   int _tab = 0;
+  String _range = 'Last 30 days';
   String _module = 'All Modules';
   String _status = 'All Status';
+  String _adminId = '';
+  String _q = '';
+  int _page = 1;
+  static const _perPage = 20;
+  Timer? _debounce;
+  int _seq = 0;
+
+  bool _loading = true;
+  String? _error;
+  AuditPage? _data;
+  AuditStats? _stats;
+  (bool, int, int?)? _chain;
+  bool _verifying = false;
 
   static const _tabs = [
-    'All Logs',
-    'Admin Activities',
-    'User Management',
-    'Transactions',
-    'Security',
-    'System',
+    ('all', 'All Logs'),
+    ('admin', 'Admin Activities'),
+    ('users', 'User Management'),
+    ('money', 'Transactions'),
+    ('security', 'Security'),
+    ('system', 'System'),
   ];
 
-  List<_Log> get _rows => _logs.where((l) {
-    final okTab = switch (_tab) {
-      1 => l.admin != 'System' && l.module != 'Security',
-      2 => l.module == 'Users' || l.module == 'KYC Verification',
-      3 => l.module == 'Wallets' || l.module == 'Reports',
-      4 => l.module == 'Security' || l.module == 'Roles & Permissions',
-      5 => l.module == 'System',
-      _ => true,
-    };
-    if (!okTab) return false;
-    if (_module != 'All Modules' && l.module != _module) return false;
-    if (_status != 'All Status' && l.status != _status) return false;
-    return true;
-  }).toList();
+  static const _ranges = {
+    'Last 24 hours': 1,
+    'Last 7 days': 7,
+    'Last 30 days': 30,
+    'Last 12 months': 365,
+    'All time': 0,
+  };
 
-  void _open(_Log l) {
+  int get _days => _ranges[_range] ?? 30;
+
+  @override
+  void initState() {
+    super.initState();
+    _load(stats: true);
+    _verify();
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    super.dispose();
+  }
+
+  Future<AuditPage> _fetch({int limit = _perPage, int offset = 0}) =>
+      _repo.list(
+        scope: _tabs[_tab].$1,
+        module: _module == 'All Modules' ? null : _module,
+        status: _status == 'All Status' ? null : _status.toLowerCase(),
+        adminId: _adminId.isEmpty ? null : _adminId,
+        from: _days == 0 ? null : DateTime.now().subtract(Duration(days: _days)),
+        search: _q,
+        limit: limit,
+        offset: offset,
+      );
+
+  Future<void> _load({bool stats = false}) async {
+    final seq = ++_seq;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final page = await _fetch(offset: (_page - 1) * _perPage);
+      final s = stats || _stats == null
+          ? await _repo.stats(_days == 0 ? 36500 : _days)
+          : _stats;
+      if (!mounted || seq != _seq) return;
+      setState(() {
+        _data = page;
+        _stats = s;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted || seq != _seq) return;
+      setState(() {
+        _error = friendlyError(e);
+        _loading = false;
+      });
+    }
+  }
+
+  void _filter(VoidCallback change, {bool stats = false}) {
+    setState(() {
+      change();
+      _page = 1;
+    });
+    _load(stats: stats);
+  }
+
+  void _reset() => _filter(() {
+    _range = 'Last 30 days';
+    _module = 'All Modules';
+    _status = 'All Status';
+    _adminId = '';
+  }, stats: true);
+
+  Future<void> _verify() async {
+    setState(() => _verifying = true);
+    try {
+      final r = await _repo.verify();
+      if (mounted) setState(() => _chain = r);
+    } catch (e) {
+      if (mounted) toast(context, friendlyError(e));
+    }
+    if (mounted) setState(() => _verifying = false);
+  }
+
+  Future<void> _export() async {
+    if (!AdminSession.instance.can('audit.export')) {
+      toast(context, 'You do not have permission to export audit logs.');
+      return;
+    }
+    final reason = await askReason(
+      context,
+      title: 'Export audit log',
+      message:
+          'Up to 1,000 entries matching the current filters are downloaded '
+          'as a CSV file. The export itself is recorded in the log.',
+      confirm: 'Export',
+    );
+    if (reason == null || !mounted) return;
+    try {
+      final first = await _fetch(limit: 200);
+      final rows = [...first.rows];
+      for (var off = 200; off < first.total && off < 1000; off += 200) {
+        rows.addAll((await _fetch(limit: 200, offset: off)).rows);
+      }
+      String c(Object? v) => '"${'${v ?? ''}'.replaceAll('"', '""')}"';
+      final csv = StringBuffer(
+        'id,time_utc,admin,role,action,module,status,description,reason,'
+        'old_value,new_value,target_user,target_ref,ip,device,hash\n',
+      );
+      for (final l in rows) {
+        csv.writeln(
+          [
+            l.id,
+            l.at.toUtc().toIso8601String(),
+            l.adminName,
+            l.adminRole,
+            l.action,
+            l.module,
+            l.status,
+            l.description,
+            l.reason,
+            l.oldValue == null ? '' : jsonEncode(l.oldValue),
+            l.newValue == null ? '' : jsonEncode(l.newValue),
+            l.targetUser,
+            l.targetRef,
+            l.ip,
+            l.device,
+            l.hash,
+          ].map(c).join(','),
+        );
+      }
+      await _repo.recordExport(
+        '${_tabs[_tab].$2}; $_range; $_module; $_status; '
+        'search="$_q"; reason: $reason',
+        rows.length,
+      );
+      final blob = web.Blob(
+        [csv.toString().toJS].toJS,
+        web.BlobPropertyBag(type: 'text/csv'),
+      );
+      final url = web.URL.createObjectURL(blob);
+      (web.HTMLAnchorElement()
+            ..href = url
+            ..download =
+                'schatzapp-audit-'
+                '${DateTime.now().toIso8601String().substring(0, 10)}.csv')
+          .click();
+      web.URL.revokeObjectURL(url);
+      if (mounted) toast(context, 'Exported ${rows.length} entries');
+      _load(stats: true);
+    } catch (e) {
+      if (mounted) toast(context, friendlyError(e));
+    }
+  }
+
+  Future<void> _open(AuditEntry row) async {
+    var l = row;
+    try {
+      l = await _repo.get(row.id);
+    } catch (_) {}
+    if (!mounted) return;
     showSidePanel<void>(
       context,
       title: l.action,
-      subtitle: l.time,
+      subtitle: _stamp(l.at).replaceAll('\n', ' · '),
       body: (ctx) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const SizedBox(height: 10),
           Wrap(
             spacing: 8,
+            runSpacing: 8,
             children: [
-              StatusChip(
-                l.status,
-                kind: switch (l.status) {
-                  'Success' => ChipKind.success,
-                  'Pending' => ChipKind.warning,
-                  _ => ChipKind.danger,
-                },
-              ),
-              TintTag(l.module, l.color),
+              StatusChip(_cap(l.status), kind: _statusKind(l.status)),
+              TintTag(l.module, _look(l).$2),
               const TintTag('Read-only record', AppColors.grey),
             ],
           ),
           const PanelSection('Who'),
-          InfoLine('Administrator', l.admin),
-          InfoLine('Role', l.role),
-          InfoLine('IP address', '${l.ip} · ${l.location}'),
+          InfoLine('Administrator', l.adminName),
+          InfoLine('Role', l.adminRole.isEmpty ? '—' : l.adminRole),
+          InfoLine('IP address', l.ip.isEmpty ? '—' : l.ip),
           InfoLine('Device', l.device),
           const PanelSection('What'),
-          InfoLine('Action', l.description),
-          InfoLine('Details', l.detail),
-          if (l.reason != null) InfoLine('Reason', l.reason!),
-          if (l.user != null) InfoLine('Related user account', l.user!),
-          if (l.txn != null) InfoLine('Related transaction', l.txn!),
-          if (l.before != null || l.after != null) ...[
+          InfoLine('Action', l.description.isEmpty ? l.action : l.description),
+          InfoLine('Entry number', '#${l.id}'),
+          if (l.reason != null && l.reason!.isNotEmpty)
+            InfoLine('Reason', l.reason!),
+          if (l.targetUser != null) InfoLine('Related account', l.targetUser!),
+          if (l.targetRef != null) InfoLine('Related reference', l.targetRef!),
+          if (l.oldValue != null || l.newValue != null) ...[
             const PanelSection('Change'),
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -299,7 +342,7 @@ class _AuditLogsPageState extends State<AuditLogsPage> {
                 Expanded(
                   child: _ValueBox(
                     'Previous value',
-                    l.before ?? '—',
+                    _pretty(l.oldValue),
                     AppColors.dangerSoft,
                   ),
                 ),
@@ -307,7 +350,7 @@ class _AuditLogsPageState extends State<AuditLogsPage> {
                 Expanded(
                   child: _ValueBox(
                     'New value',
-                    l.after ?? '—',
+                    _pretty(l.newValue),
                     AppColors.successSoft,
                   ),
                 ),
@@ -315,34 +358,13 @@ class _AuditLogsPageState extends State<AuditLogsPage> {
             ),
           ],
           const PanelSection('Integrity'),
-          const InfoLine('Entry hash', '9f3a…c21e'),
-          const InfoLine('Previous hash', '41b0…8d7a'),
-          const InfoLine(
-            'Chain check',
-            '',
-            valueWidget: Row(
-              children: [
-                Icon(
-                  Icons.verified_rounded,
-                  size: 16,
-                  color: AppColors.success,
-                ),
-                SizedBox(width: 6),
-                Text(
-                  'Unbroken',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.success,
-                  ),
-                ),
-              ],
-            ),
-          ),
+          InfoLine('Entry hash', _short(l.hash)),
+          InfoLine('Previous hash', _short(l.prevHash)),
           const SizedBox(height: 6),
           const Text(
-            'Audit entries cannot be edited or deleted by anyone, including '
-            'Super Admins. Viewing this entry was also logged.',
+            'Each entry contains the hash of the one before it, so any edit '
+            'or deletion breaks the chain. Nobody, including Super Admins, '
+            'can change or delete audit entries.',
             style: TextStyle(fontSize: 11, color: AppColors.textMuted),
           ),
         ],
@@ -352,243 +374,342 @@ class _AuditLogsPageState extends State<AuditLogsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final rows = _rows;
+    final s = _stats;
+    final change = s == null || s.periodPrev == 0
+        ? 'in this period'
+        : '${((s.period - s.periodPrev) / s.periodPrev * 100).abs().toStringAsFixed(1)}% '
+              '${s.period >= s.periodPrev ? 'up' : 'down'} on previous';
+    final period = _range.toLowerCase();
+    String v(int? n) => n == null ? '—' : groupDigits(n);
     return PageBody(
       children: [
-        const TileGrid(
+        TileGrid(
           minTileWidth: 200,
           maxColumns: 5,
           gap: 18,
           children: [
             StatCard(
               label: 'Total Logs',
-              value: '24,856',
-              change: '18.6% from last month',
+              value: v(s?.total),
+              change: '${v(s?.period)} $change',
               icon: Icons.assignment_outlined,
               color: AppColors.brand,
               background: AppColors.brandSoft,
-              spark: [3, 3.4, 3.6, 4.2, 4, 4.8, 5.2, 6],
             ),
             StatCard(
               label: 'Admin Actions',
-              value: '9,245',
-              change: '14.3% from last month',
+              value: v(s?.adminActions),
+              change: period,
               icon: Icons.person_outline_rounded,
               color: AppColors.success,
               background: AppColors.successSoft,
-              spark: [3, 3.2, 3.8, 3.6, 4.2, 4.6, 4.4, 5],
             ),
             StatCard(
               label: 'User Changes',
-              value: '6,374',
-              change: '9.7% from last month',
+              value: v(s?.userChanges),
+              change: period,
               icon: Icons.manage_accounts_outlined,
               color: AppColors.info,
               background: AppColors.infoSoft,
-              spark: [3, 3.4, 3.2, 3.8, 3.6, 4.2, 4.6, 4.8],
             ),
             StatCard(
               label: 'Security Events',
-              value: '1,285',
-              change: '22.1% from last month',
+              value: v(s?.security),
+              change: period,
               icon: Icons.shield_outlined,
               color: AppColors.warning,
               background: AppColors.warningSoft,
-              spark: [2, 2.6, 2.4, 3, 3.4, 3.2, 3.8, 4.2],
             ),
             StatCard(
               label: 'Failed Actions',
-              value: '487',
-              change: '6.5% from last month',
+              value: v(s?.failed),
+              change: period,
               icon: Icons.highlight_off_rounded,
               color: AppColors.danger,
               background: AppColors.dangerSoft,
-              spark: [4, 3.6, 3.8, 3.2, 3.4, 3, 3.1, 2.8],
+              positive: false,
             ),
           ],
         ),
         const SizedBox(height: 18),
-        MainSideLayout(
-          main: TableCard(
-            tabs: _tabs,
-            tab: _tab,
-            onTab: (i) => setState(() => _tab = i),
-            toolbar: [
-              OutlineButtonBox(
-                label: 'Export',
-                icon: Icons.file_download_outlined,
-                trailingChevron: true,
-                onTap: () => toast(context, 'Export prepared (logged)'),
-              ),
-              const OutlineButtonBox(
-                label: 'Filter',
-                icon: Icons.filter_alt_outlined,
-              ),
-            ],
-            filters: [
-              const FilterBox(
-                label: 'Date Range',
-                value: 'Nov 21 - Nov 27, 2026',
-                options: ['Nov 21 - Nov 27, 2026', 'Last 30 days', 'This year'],
-                onChanged: _noop,
-              ),
-              const FilterBox(
-                label: 'User',
-                value: 'All Users',
-                options: ['All Users'],
-                onChanged: _noop,
-              ),
-              const FilterBox(
-                label: 'Action',
-                value: 'All Actions',
-                options: ['All Actions'],
-                onChanged: _noop,
-              ),
-              FilterBox(
-                label: 'Module',
-                value: _module,
-                options: const [
-                  'All Modules',
-                  'Users',
-                  'KYC Verification',
-                  'Wallets',
-                  'Reports',
-                  'Roles & Permissions',
-                  'Security',
-                  'System',
-                ],
-                onChanged: (v) => setState(() => _module = v),
-              ),
-              FilterBox(
-                label: 'Status',
-                value: _status,
-                width: 140,
-                options: const ['All Status', 'Success', 'Pending', 'Failed'],
-                onChanged: (v) => setState(() => _status = v),
-              ),
-              OutlineButtonBox(
-                label: 'Reset',
-                icon: Icons.refresh_rounded,
-                onTap: () => setState(() {
-                  _module = 'All Modules';
-                  _status = 'All Status';
-                }),
-              ),
-            ],
-            checkbox: false,
-            cols: const [
-              Col('Timestamp', 13),
-              Col('User', 16),
-              Col('Action', 17),
-              Col('Module', 12),
-              Col('Description', 20),
-              Col('IP Address', 11),
-              Col('Status', 8),
-            ],
-            onRowTap: (i) => _open(rows[i]),
-            rows: [
-              for (final l in rows)
-                [
-                  Text(l.time, style: const TextStyle(fontSize: 11.5)),
-                  Row(
-                    children: [
-                      Avatar(name: l.admin, size: 28),
-                      const SizedBox(width: 8),
-                      Expanded(child: TwoLine(l.admin, l.role)),
-                    ],
+        MainSideLayout(main: _table(), side: _side()),
+      ],
+    );
+  }
+
+  Widget _table() {
+    final rows = _loading ? const <AuditEntry>[] : (_data?.rows ?? []);
+    final total = _data?.total ?? 0;
+    final last = (total / _perPage).ceil().clamp(1, 1 << 30);
+    final admins = _stats?.admins ?? const <(String, String)>[];
+    final adminLabel = _adminId.isEmpty
+        ? 'All Admins'
+        : admins
+                  .where((a) => a.$1 == _adminId)
+                  .map((a) => a.$2)
+                  .firstOrNull ??
+              'All Admins';
+    final from = (_page - 1) * _perPage;
+    return TableCard(
+      tabs: [for (final t in _tabs) t.$2],
+      tab: _tab,
+      onTab: (i) => _filter(() => _tab = i),
+      toolbar: [
+        OutlineButtonBox(
+          label: 'Export',
+          icon: Icons.file_download_outlined,
+          onTap: _export,
+        ),
+        OutlineButtonBox(
+          label: 'Refresh',
+          icon: Icons.refresh_rounded,
+          onTap: () => _load(stats: true),
+        ),
+      ],
+      filters: [
+        SearchBox(
+          hint: 'Search action, admin, IP or reference',
+          width: 260,
+          onChanged: (q) {
+            _debounce?.cancel();
+            _debounce = Timer(const Duration(milliseconds: 400), () {
+              if (mounted) _filter(() => _q = q.trim());
+            });
+          },
+        ),
+        FilterBox(
+          label: 'Date Range',
+          value: _range,
+          options: _ranges.keys.toList(),
+          onChanged: (x) => _filter(() => _range = x, stats: true),
+        ),
+        FilterBox(
+          label: 'Admin',
+          value: adminLabel,
+          options: ['All Admins', for (final a in admins) a.$2],
+          onChanged: (x) => _filter(
+            () => _adminId =
+                admins.where((a) => a.$2 == x).map((a) => a.$1).firstOrNull ??
+                '',
+          ),
+        ),
+        FilterBox(
+          label: 'Module',
+          value: _module,
+          options: ['All Modules', ...?_stats?.modules],
+          onChanged: (x) => _filter(() => _module = x),
+        ),
+        FilterBox(
+          label: 'Status',
+          value: _status,
+          width: 140,
+          options: const ['All Status', 'Success', 'Failed', 'Pending', 'Info'],
+          onChanged: (x) => _filter(() => _status = x),
+        ),
+        OutlineButtonBox(
+          label: 'Reset',
+          icon: Icons.restart_alt_rounded,
+          onTap: _reset,
+        ),
+      ],
+      checkbox: false,
+      cols: const [
+        Col('Timestamp', 13),
+        Col('Admin', 16),
+        Col('Action', 17),
+        Col('Module', 12),
+        Col('Description', 20),
+        Col('IP / Device', 12),
+        Col('Status', 8),
+      ],
+      onRowTap: (i) => _open(rows[i]),
+      rows: [
+        for (final l in rows)
+          [
+            Text(_stamp(l.at), style: const TextStyle(fontSize: 11.5)),
+            Row(
+              children: [
+                Avatar(name: l.adminName, size: 28),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TwoLine(
+                    l.adminName,
+                    l.adminRole.isEmpty ? '—' : l.adminRole,
                   ),
-                  Row(
-                    children: [
-                      TintIcon(l.icon, l.color, size: 30),
-                      const SizedBox(width: 8),
-                      Expanded(child: TwoLine(l.action, l.actionSub)),
-                    ],
-                  ),
-                  TintTag(l.module, l.color),
-                  TwoLine(l.description, l.detail, bold: false),
-                  TwoLine(l.ip, l.location, bold: false),
-                  StatusChip(
-                    l.status,
-                    kind: switch (l.status) {
-                      'Success' => ChipKind.success,
-                      'Pending' => ChipKind.warning,
-                      _ => ChipKind.danger,
-                    },
-                  ),
-                ],
-            ],
-            narrowRow: (i) => NarrowRow(
-              leading: TintIcon(rows[i].icon, rows[i].color),
-              title: rows[i].action,
-              subtitle: '${rows[i].admin} · ${rows[i].time}',
-              trailing: TintTag(rows[i].status, rows[i].color),
+                ),
+              ],
             ),
-            footerNote:
-                'Append-only and hash-chained. No one can edit or delete '
-                'audit entries, including their own.',
-            pageInfo: 'Showing 1 to ${rows.length} of 24,856 logs',
-            lastPage: 2486,
-          ),
-          side: const SideStack(
+            Row(
+              children: [
+                TintIcon(_look(l).$1, _look(l).$2, size: 30),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    l.action,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            TintTag(l.module, _look(l).$2),
+            TwoLine(
+              l.description.isEmpty ? '—' : l.description,
+              l.reason == null || l.reason!.isEmpty ? '' : 'Reason: ${l.reason}',
+              bold: false,
+            ),
+            TwoLine(l.ip.isEmpty ? '—' : l.ip, l.device, bold: false),
+            StatusChip(_cap(l.status), kind: _statusKind(l.status)),
+          ],
+      ],
+      narrowRow: (i) => NarrowRow(
+        leading: TintIcon(_look(rows[i]).$1, _look(rows[i]).$2),
+        title: rows[i].action,
+        subtitle:
+            '${rows[i].adminName} · ${_stamp(rows[i].at).replaceAll('\n', ' ')}',
+        trailing: StatusChip(
+          _cap(rows[i].status),
+          kind: _statusKind(rows[i].status),
+        ),
+      ),
+      empty: _loading
+          ? 'Loading…'
+          : (_error ?? 'No audit entries match these filters.'),
+      footerNote:
+          'Append-only and hash-chained. No one can edit or delete audit '
+          'entries, including their own.',
+      pageInfo: total == 0
+          ? 'No entries'
+          : 'Showing ${from + 1} to ${from + rows.length} of '
+                '${groupDigits(total)} entries',
+      lastPage: last,
+      page: _page,
+      perPage: '$_perPage / page',
+      onPage: (p) {
+        setState(() => _page = p);
+        _load();
+      },
+    );
+  }
+
+  Widget _side() {
+    final s = _stats;
+    final statusTotal = (s?.byStatus ?? const <(String, int)>[]).fold<int>(
+      0,
+      (a, b) => a + b.$2,
+    );
+    final chain = _chain;
+    final mods = s?.byModule ?? const <(String, int)>[];
+    final top = mods.take(5).toList();
+    final rest = mods.skip(5).fold<int>(0, (a, b) => a + b.$2);
+    return SideStack(
+      children: [
+        AppCard(
+          padding: 16,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              DonutCard(
-                title: 'Logs by Module',
-                centerTop: '24,856',
-                centerBottom: 'Total',
-                items: [
-                  ('Users', 7245, AppColors.brand),
-                  ('Transactions', 6374, AppColors.success),
-                  ('KYC Verification', 3856, AppColors.info),
-                  ('Wallets', 2984, AppColors.warning),
-                  ('System', 2397, AppColors.danger),
-                  ('Others', 2000, AppColors.grey),
-                ],
+              const CardHeader(
+                title: 'Log Integrity',
+                subtitle: 'Recomputes every hash in the chain',
               ),
-              SizedBox(height: 18),
-              BarsCard(
-                title: 'Logs by Status',
-                items: [
-                  ('Success', 0.814, '20,245 (81.4%)', AppColors.success),
-                  ('Failed', 0.049, '1,214 (4.9%)', AppColors.danger),
-                  ('Warning', 0.115, '2,856 (11.5%)', AppColors.warning),
-                  ('Info', 0.022, '541 (2.2%)', AppColors.info),
-                ],
-              ),
-              SizedBox(height: 18),
-              ActivityCard(
-                title: 'Recent Critical Activities',
-                items: [
-                  Act(
-                    Icons.warning_amber_rounded,
-                    AppColors.danger,
-                    'Failed login attempt for admin',
-                    '10:21 AM',
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  TintIcon(
+                    chain == null
+                        ? Icons.link_rounded
+                        : chain.$1
+                        ? Icons.verified_rounded
+                        : Icons.link_off_rounded,
+                    chain == null
+                        ? AppColors.brand
+                        : chain.$1
+                        ? AppColors.success
+                        : AppColors.danger,
+                    size: 40,
                   ),
-                  Act(
-                    Icons.warning_amber_rounded,
-                    AppColors.danger,
-                    'Unauthorized access blocked',
-                    '09:58 AM',
-                  ),
-                  Act(
-                    Icons.warning_amber_rounded,
-                    AppColors.danger,
-                    'Permission escalation attempt',
-                    '08:47 AM',
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: TwoLine(
+                      _verifying
+                          ? 'Checking…'
+                          : chain == null
+                          ? 'Not checked yet'
+                          : chain.$1
+                          ? 'Chain unbroken'
+                          : 'Chain broken at entry #${chain.$3}',
+                      chain == null
+                          ? 'Confirms no entry was altered or removed'
+                          : '${groupDigits(chain.$2)} entries checked',
+                    ),
                   ),
                 ],
               ),
-              SizedBox(height: 18),
-              HelpCard('Learn more about audit logs and system monitoring.'),
+              const SizedBox(height: 12),
+              OutlineButtonBox(
+                label: _verifying ? 'Checking…' : 'Verify now',
+                icon: Icons.fact_check_outlined,
+                onTap: _verifying ? null : _verify,
+              ),
             ],
           ),
+        ),
+        const SizedBox(height: 18),
+        DonutCard(
+          title: 'Logs by Module',
+          centerTop: groupDigits(s?.period ?? 0),
+          centerBottom: _range.replaceAll('Last ', ''),
+          items: [
+            for (final (i, m) in top.indexed)
+              (m.$1, m.$2.toDouble(), _moduleColor(i)),
+            if (rest > 0) ('Others', rest.toDouble(), AppColors.grey),
+          ],
+        ),
+        const SizedBox(height: 18),
+        BarsCard(
+          title: 'Logs by Status',
+          items: [
+            for (final b in s?.byStatus ?? const <(String, int)>[])
+              (
+                _cap(b.$1),
+                statusTotal == 0 ? 0.0 : b.$2 / statusTotal,
+                '${groupDigits(b.$2)} '
+                    '(${statusTotal == 0 ? 0 : (b.$2 / statusTotal * 100).toStringAsFixed(1)}%)',
+                switch (b.$1) {
+                  'success' => AppColors.success,
+                  'failed' => AppColors.danger,
+                  'pending' => AppColors.warning,
+                  _ => AppColors.info,
+                },
+              ),
+          ],
+        ),
+        const SizedBox(height: 18),
+        ActivityCard(
+          title: 'Recent Critical Activities',
+          viewAll: false,
+          items: [
+            for (final c in s?.critical ?? const <AuditEntry>[])
+              Act(
+                c.status == 'failed'
+                    ? Icons.warning_amber_rounded
+                    : Icons.shield_outlined,
+                c.status == 'failed' ? AppColors.danger : AppColors.warning,
+                c.action,
+                _ago(c.at),
+                sub: c.adminName,
+              ),
+          ],
         ),
       ],
     );
   }
 }
-
-void _noop(String _) {}
 
 class _ValueBox extends StatelessWidget {
   const _ValueBox(this.label, this.value, this.bg);
@@ -616,10 +737,10 @@ class _ValueBox extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 4),
-          Text(
+          SelectableText(
             value,
             style: const TextStyle(
-              fontSize: 12,
+              fontSize: 11.5,
               fontFamily: 'monospace',
               fontWeight: FontWeight.w600,
             ),
