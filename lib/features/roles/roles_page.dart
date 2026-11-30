@@ -496,12 +496,13 @@ class _RolesPageState extends State<RolesPage> {
           context,
           kind: 'promote_super',
           target: a.userId,
+          solo: _admins.where((x) => x.isSuper && x.status == 'active').length < 2,
           title: 'Promote ${a.name} to Super Admin',
           message:
               '${a.name} (${a.email}) would get full control of the admin '
               'panel. Check who this person is before continuing.',
         )) {
-          setState(() => _tab = _tabs.length - 1);
+          await _load();
         }
       case 'demote':
         if (await requestApproval(
@@ -892,7 +893,13 @@ class _RolesPageState extends State<RolesPage> {
                       if (!a.isSuper && a.mfa)
                         ('reset', 'Reset authenticator', false),
                       if (!a.isSuper && _me.isSuper && a.status == 'active')
-                        ('promote', 'Request Super Admin promotion', false),
+                        (
+                          'promote',
+                          _admins.where((x) => x.isSuper && x.status == 'active').length < 2
+                              ? 'Make Super Admin'
+                              : 'Request Super Admin promotion',
+                          false,
+                        ),
                       if (a.isSuper && _me.isSuper)
                         ('demote', 'Request Super Admin removal', true),
                       if (!a.isSuper && a.status != 'disabled')

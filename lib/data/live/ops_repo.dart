@@ -178,21 +178,19 @@ class OpsRepo {
   // ── Super Admin approvals ──
   Future<Json> approvals() => _j('admin_approvals_list');
 
-  /// Returns an error message or null.
-  Future<String?> approvalRequest(
+  /// {error} on failure, {executed: true} when applied straight away
+  /// (second Super Admin), otherwise the waiting request's ref.
+  Future<Json> approvalRequest(
     String kind,
     String? target,
     Map<String, dynamic> payload,
     String reason,
-  ) async {
-    final r = await _j('admin_approval_request', {
-      'p_kind': kind,
-      'p_target': target,
-      'p_payload': payload,
-      'p_reason': reason,
-    });
-    return r['error'] as String?;
-  }
+  ) => _j('admin_approval_request', {
+    'p_kind': kind,
+    'p_target': target,
+    'p_payload': payload,
+    'p_reason': reason,
+  });
 
   Future<String?> approvalApprove(String id, String reason) async {
     final r = await _j('admin_approval_approve', {

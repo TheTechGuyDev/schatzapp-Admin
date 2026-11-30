@@ -135,29 +135,31 @@ Future<bool> requestApproval(
   Map<String, dynamic> payload = const {},
   required String title,
   required String message,
+  bool solo = false,
 }) async {
   final reason = await askReason(
     context,
     title: title,
-    message:
-        '$message\n\nA second Super Admin must approve within 24 hours before anything changes.',
+    message: solo
+        ? '$message\n\nYou are the only Super Admin, so you can add the second one yourself. From the third Super Admin onward, two Super Admins must approve.'
+        : '$message\n\nA second Super Admin must approve within 24 hours before anything changes.',
     confirm: 'Continue',
   );
   if (reason == null || !context.mounted) return false;
   if (!await reconfirmDialog(context)) return false;
   try {
-    final err = await OpsRepo.instance.approvalRequest(
-      kind,
-      target,
-      payload,
-      reason,
-    );
+    final r = await OpsRepo.instance.approvalRequest(kind, target, payload, reason);
     if (!context.mounted) return false;
-    if (err != null) {
-      toast(context, err);
+    if (r['error'] != null) {
+      toast(context, '${r['error']}');
       return false;
     }
-    toast(context, 'Request sent. Waiting for a second Super Admin.');
+    toast(
+      context,
+      r['executed'] == true
+          ? 'Done. The change is applied.'
+          : 'Request sent. Waiting for a second Super Admin.',
+    );
     return true;
   } catch (e) {
     if (context.mounted) toast(context, friendlyError(e));
