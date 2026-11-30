@@ -1,5 +1,4 @@
-/// User models shared by the live Users screens and the remaining sample
-/// data (disputes, support) until those modules go live.
+/// User models shared by the live Users screens.
 library;
 
 enum AccountStatus { active, inactive, restricted, suspended, blocked, deleted }
@@ -205,4 +204,3 @@ class InvestigationNote {
   final String author;
   final String when;
 }
-

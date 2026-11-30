@@ -6,7 +6,7 @@ import '../../core/session.dart';
 import '../../data/live/admin_repo.dart' show friendlyError;
 import '../../data/live/fmt.dart';
 import '../../data/live/money_repo.dart';
-import '../../data/sample_finance.dart' show MoneyKindX;
+import '../../data/money_kind.dart' show MoneyKindX;
 import '../../data/live/users_repo.dart';
 import '../../data/user_models.dart';
 import '../../theme/app_colors.dart';
@@ -267,7 +267,9 @@ class _Header extends StatelessWidget {
           ),
         if (u.hasWallet && s.can('wallets.restrict'))
           OutlineButtonBox(
-            label: u.walletRestricted ? 'Wallet Restriction' : 'Restrict Wallet',
+            label: u.walletRestricted
+                ? 'Wallet Restriction'
+                : 'Restrict Wallet',
             icon: Icons.account_balance_wallet_outlined,
             onTap: () => _wallet(context),
           ),
@@ -476,7 +478,11 @@ class _CopyField extends StatelessWidget {
 // ── Overview ────────────────────────────────────────────────────────────────
 
 class _Overview extends StatelessWidget {
-  const _Overview({required this.user, required this.d, required this.onChanged});
+  const _Overview({
+    required this.user,
+    required this.d,
+    required this.onChanged,
+  });
   final AdminUser user;
   final Json d;
   final VoidCallback onChanged;
@@ -522,7 +528,10 @@ class _Overview extends StatelessWidget {
       ('Last active', u.lastActive),
       ('Number visible to', str(p['number_visibility'])),
       ('Who can message', str(p['message_policy'])),
-      ('Private chat password', p['app_password_set'] == true ? 'Set' : 'Not set'),
+      (
+        'Private chat password',
+        p['app_password_set'] == true ? 'Set' : 'Not set',
+      ),
     ];
     final personal = _Section(
       title: 'Personal Account Information',
@@ -556,7 +565,8 @@ class _Overview extends StatelessWidget {
       ),
     );
     final blocks = [for (final b in (st['wallet_blocks'] as List? ?? [])) '$b'];
-    final pinBlocked = ts(w['pin_blocked_until'])?.isAfter(DateTime.now()) ?? false;
+    final pinBlocked =
+        ts(w['pin_blocked_until'])?.isAfter(DateTime.now()) ?? false;
     final wallet = _Section(
       title: 'Wallet Summary',
       child: w.isEmpty
@@ -659,11 +669,18 @@ class _Overview extends StatelessWidget {
           : Column(
               children: [
                 _kv('Status', cap(str(kyc['status']))),
-                _kv('Name on ID', '${str(kyc['first_name'], '')} ${str(kyc['last_name'], '')}'.trim()),
+                _kv(
+                  'Name on ID',
+                  '${str(kyc['first_name'], '')} ${str(kyc['last_name'], '')}'
+                      .trim(),
+                ),
                 _kv('Date of birth', str(kyc['date_of_birth'])),
                 _kv('ID type', str(kyc['id_type'])),
                 _kv('Country', str(kyc['country'])),
-                _kv('Submitted', fmtDateTime(ts(kyc['submitted_at'] ?? kyc['created_at']))),
+                _kv(
+                  'Submitted',
+                  fmtDateTime(ts(kyc['submitted_at'] ?? kyc['created_at'])),
+                ),
                 if (kyc['rejection_reason'] != null)
                   _kv('Rejection reason', str(kyc['rejection_reason'])),
               ],
@@ -671,10 +688,7 @@ class _Overview extends StatelessWidget {
     );
     final reasons = <Widget>[
       if (st['reason'] != null)
-        _Notice(
-          'Account ${st['status']}: ${st['reason']}',
-          AppColors.pink,
-        ),
+        _Notice('Account ${st['status']}: ${st['reason']}', AppColors.pink),
       if (st['wallet_reason'] != null)
         _Notice('Wallet restricted: ${st['wallet_reason']}', AppColors.warning),
       if (st['flag_reason'] != null)
@@ -727,10 +741,7 @@ class _Notice extends StatelessWidget {
           Icon(Icons.info_outline_rounded, size: 16, color: color),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(
-              text,
-              style: TextStyle(fontSize: 12.5, color: color),
-            ),
+            child: Text(text, style: TextStyle(fontSize: 12.5, color: color)),
           ),
         ],
       ),
@@ -794,7 +805,11 @@ class _Section extends StatelessWidget {
 // ── Devices & logins ────────────────────────────────────────────────────────
 
 class _Devices extends StatelessWidget {
-  const _Devices({required this.user, required this.d, required this.onChanged});
+  const _Devices({
+    required this.user,
+    required this.d,
+    required this.onChanged,
+  });
   final AdminUser user;
   final Json d;
   final VoidCallback onChanged;
@@ -843,7 +858,10 @@ class _Devices extends StatelessWidget {
                     );
                     if (r == null || !context.mounted) return;
                     try {
-                      final count = await UsersRepo.instance.revokeSessions(user.id, r);
+                      final count = await UsersRepo.instance.revokeSessions(
+                        user.id,
+                        r,
+                      );
                       if (context.mounted) {
                         toast(context, 'Signed out ($count web devices)');
                       }
@@ -861,7 +879,10 @@ class _Devices extends StatelessWidget {
             child: app.isEmpty
                 ? const Text(
                     'No phone registered for notifications.',
-                    style: TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: AppColors.textSecondary,
+                    ),
                   )
                 : Column(
                     children: [
@@ -969,18 +990,30 @@ class _TransactionsState extends State<_Transactions> {
               ),
               DropFilter(
                 value: _status,
-                options: const ['All Status', 'Success', 'Pending', 'Failed', 'Reversed'],
+                options: const [
+                  'All Status',
+                  'Success',
+                  'Pending',
+                  'Failed',
+                  'Reversed',
+                ],
                 onChanged: (v) => setState(() => _status = v),
               ),
               Text(
                 'Latest ${all.length} entries',
-                style: const TextStyle(fontSize: 12, color: AppColors.textMuted),
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: AppColors.textMuted,
+                ),
               ),
             ],
           ),
           const SizedBox(height: 12),
           if (rows.isEmpty)
-            const EmptyState('No transactions.', icon: Icons.receipt_long_outlined)
+            const EmptyState(
+              'No transactions.',
+              icon: Icons.receipt_long_outlined,
+            )
           else ...[
             const TableHead(cols: cols),
             for (final t in rows)
@@ -1014,14 +1047,17 @@ class _TransactionsState extends State<_Transactions> {
                   ),
                   Text(
                     shortRef('${t['reference']}'),
-                    style: const TextStyle(fontSize: 11.5, fontFamily: 'monospace'),
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontFamily: 'monospace',
+                    ),
                   ),
                   Text(
                     str(t['counterparty_name']),
                     style: const TextStyle(fontSize: 12),
                   ),
                   Text(
-                    '${txnIsOut('${t['type']}') ? '-' : '+'}${amt(n(t['amount']), '${t['currency']}')}',
+                    '${txnIsOut('${t['type']}') ? '-' : '+'}${txnAmt(t)}',
                     textAlign: TextAlign.right,
                     style: TextStyle(
                       fontSize: 12.5,
@@ -1101,14 +1137,17 @@ void showTxnPanel(BuildContext context, Json t) {
       children: [
         const SizedBox(height: 10),
         Text(
-          '${txnIsOut(type) ? '-' : '+'}${amt(n(t['amount']), '${t['currency']}')}',
+          '${txnIsOut(type) ? '-' : '+'}${txnAmt(t)}',
           style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w700),
         ),
         const SizedBox(height: 8),
         Wrap(
           spacing: 8,
           children: [
-            StatusChip(cap('${t['status']}'), kind: statusChip('${t['status']}')),
+            StatusChip(
+              cap('${t['status']}'),
+              kind: statusChip('${t['status']}'),
+            ),
             MoneyKindTagSafe(type),
           ],
         ),
@@ -1128,7 +1167,7 @@ void showTxnPanel(BuildContext context, Json t) {
           InfoLine('Recipient email', str(meta['recipientEmail'])),
         const PanelSection('Details'),
         InfoLine('Reference', str(t['reference'])),
-        InfoLine('Fee', amt(n(t['fee']), '${t['currency']}')),
+        InfoLine('Fee', sfz(n(t['fee']))),
         if (t['balance_after'] != null)
           InfoLine('Balance after (local)', dec(n(t['balance_after']))),
         InfoLine('Provider', str(t['provider'])),
@@ -1141,7 +1180,10 @@ void showTxnPanel(BuildContext context, Json t) {
         if (meta['failureMessage'] != null)
           InfoLine('Failure', str(meta['failureMessage'])),
         if (meta['adminAdjustment'] == true)
-          const InfoLine('Origin', 'Admin adjustment (approved by a second admin)'),
+          const InfoLine(
+            'Origin',
+            'Admin adjustment (approved by a second admin)',
+          ),
         const SizedBox(height: 14),
         if (AdminSession.instance.can('transactions.trace'))
           OutlineButtonBox(
@@ -1149,7 +1191,9 @@ void showTxnPanel(BuildContext context, Json t) {
             icon: Icons.account_tree_outlined,
             onTap: () {
               Navigator.of(ctx).pop();
-              context.go('/transactions/trace?ref=${Uri.encodeComponent('${t['reference']}')}');
+              context.go(
+                '/transactions/trace?ref=${Uri.encodeComponent('${t['reference']}')}',
+              );
             },
           ),
       ],
@@ -1171,7 +1215,11 @@ class MoneyKindTagSafe extends StatelessWidget {
 // ── Investigation ───────────────────────────────────────────────────────────
 
 class _Investigation extends StatefulWidget {
-  const _Investigation({required this.user, required this.d, required this.onChanged});
+  const _Investigation({
+    required this.user,
+    required this.d,
+    required this.onChanged,
+  });
   final AdminUser user;
   final Json d;
   final VoidCallback onChanged;
@@ -1247,7 +1295,10 @@ class _InvestigationState extends State<_Investigation> {
                   const Expanded(
                     child: Text(
                       'Linked accounts (same IP, phone or wallet email), people this user sends money to, chats and calls. Opening it needs a reason and is logged.',
-                      style: TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: AppColors.textSecondary,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -1361,7 +1412,8 @@ class _InvestigationState extends State<_Investigation> {
                   'No reports.',
                   (x) => _LinkRow(
                     title: str(x['reason']),
-                    sub: 'By ${str(x['reporter'], 'unknown')} · ${fmtDate(ts(x['created_at']))}',
+                    sub:
+                        'By ${str(x['reporter'], 'unknown')} · ${fmtDate(ts(x['created_at']))}',
                     trailing: cap(str(x['status'])),
                   ),
                 ),
@@ -1372,7 +1424,8 @@ class _InvestigationState extends State<_Investigation> {
                   names,
                   'No requests.',
                   (x) => _LinkRow(
-                    title: '${str(x['current_name'])} → ${str(x['requested_name'])}',
+                    title:
+                        '${str(x['current_name'])} → ${str(x['requested_name'])}',
                     sub: fmtDate(ts(x['created_at'])),
                     trailing: cap(str(x['status'])),
                   ),
@@ -1395,7 +1448,9 @@ class _InvestigationState extends State<_Investigation> {
                           minLines: 1,
                           maxLines: 3,
                           style: const TextStyle(fontSize: 13),
-                          decoration: fieldDecoration('Add a note for other investigators'),
+                          decoration: fieldDecoration(
+                            'Add a note for other investigators',
+                          ),
                         ),
                       ),
                       const SizedBox(width: 10),
@@ -1406,7 +1461,10 @@ class _InvestigationState extends State<_Investigation> {
                   if (notes.isEmpty)
                     const Text(
                       'No notes yet.',
-                      style: TextStyle(fontSize: 12.5, color: AppColors.textMuted),
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: AppColors.textMuted,
+                      ),
                     ),
                   for (final (i, x) in notes.indexed)
                     TimelineEntry(
@@ -1460,7 +1518,10 @@ class _LinkRow extends StatelessWidget {
             const SizedBox(width: 8),
             Text(
               trailing,
-              style: const TextStyle(fontSize: 11.5, color: AppColors.textSecondary),
+              style: const TextStyle(
+                fontSize: 11.5,
+                color: AppColors.textSecondary,
+              ),
             ),
             if (onTap != null)
               const Icon(
@@ -1541,13 +1602,22 @@ Future<bool> showAdjustmentDialog(BuildContext context, AdminUser u) async {
             children: [
               Text(
                 '${u.name} · ${u.sfzNo} · ${u.balance}',
-                style: const TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  color: AppColors.textSecondary,
+                ),
               ),
               const SizedBox(height: 14),
               SegmentedButton<String>(
                 segments: const [
-                  ButtonSegment(value: 'credit', label: Text('Credit (refund)')),
-                  ButtonSegment(value: 'debit', label: Text('Debit (correction)')),
+                  ButtonSegment(
+                    value: 'credit',
+                    label: Text('Credit (refund)'),
+                  ),
+                  ButtonSegment(
+                    value: 'debit',
+                    label: Text('Debit (correction)'),
+                  ),
                 ],
                 selected: {dir},
                 onSelectionChanged: (v) => set(() => dir = v.first),
@@ -1557,7 +1627,9 @@ Future<bool> showAdjustmentDialog(BuildContext context, AdminUser u) async {
                 'Amount (SFZ)',
                 TextField(
                   controller: amount,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
                   decoration: fieldDecoration('e.g. 2000'),
                 ),
               ),
@@ -1566,7 +1638,9 @@ Future<bool> showAdjustmentDialog(BuildContext context, AdminUser u) async {
                 'Related reference (optional)',
                 TextField(
                   controller: ref,
-                  decoration: fieldDecoration('Transaction, dispute or ticket reference'),
+                  decoration: fieldDecoration(
+                    'Transaction, dispute or ticket reference',
+                  ),
                 ),
               ),
               const SizedBox(height: 10),
@@ -1585,24 +1659,35 @@ Future<bool> showAdjustmentDialog(BuildContext context, AdminUser u) async {
               ),
               if (error != null) ...[
                 const SizedBox(height: 8),
-                Text(error!, style: const TextStyle(fontSize: 12, color: AppColors.danger)),
+                Text(
+                  error!,
+                  style: const TextStyle(fontSize: 12, color: AppColors.danger),
+                ),
               ],
             ],
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
           FilledButton(
             onPressed: busy
                 ? null
                 : () async {
-                    final a = double.tryParse(amount.text.replaceAll(',', '').trim());
+                    final a = double.tryParse(
+                      amount.text.replaceAll(',', '').trim(),
+                    );
                     if (a == null || a <= 0) {
                       set(() => error = 'Enter an amount above zero.');
                       return;
                     }
                     if (reason.text.trim().length < 10) {
-                      set(() => error = 'Give a reason of at least 10 characters.');
+                      set(
+                        () =>
+                            error = 'Give a reason of at least 10 characters.',
+                      );
                       return;
                     }
                     set(() {

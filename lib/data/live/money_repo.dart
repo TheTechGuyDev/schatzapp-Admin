@@ -72,15 +72,14 @@ class MoneyRepo {
     },
   );
 
-  Future<Json> giftcards() async => asJson(await _sb.rpc('admin_giftcards_list'));
+  Future<Json> giftcards() async =>
+      asJson(await _sb.rpc('admin_giftcards_list'));
 
   Future<String> revealGiftcard(String id, String reason) async =>
       '${await _sb.rpc('admin_giftcard_reveal', params: {'p_id': id, 'p_reason': reason})}';
 
-  Future<void> voidGiftcard(String id, String reason) => _sb.rpc(
-    'admin_giftcard_void',
-    params: {'p_id': id, 'p_reason': reason},
-  );
+  Future<void> voidGiftcard(String id, String reason) =>
+      _sb.rpc('admin_giftcard_void', params: {'p_id': id, 'p_reason': reason});
 
   Future<List<Json>> cards() async => asList(await _sb.rpc('admin_cards_list'));
 

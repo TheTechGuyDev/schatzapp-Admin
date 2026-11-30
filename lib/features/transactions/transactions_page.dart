@@ -5,7 +5,7 @@ import '../../data/live/admin_repo.dart' show friendlyError;
 import '../../data/live/fmt.dart';
 import '../../data/live/money_repo.dart';
 import '../../data/live/users_repo.dart' show Json, asList;
-import '../../data/sample_finance.dart' show MoneyKind, MoneyKindX;
+import '../../data/money_kind.dart' show MoneyKind, MoneyKindX;
 import '../../theme/app_colors.dart';
 import '../../widgets/avatar.dart';
 import '../../widgets/charts.dart' show groupDigits;
@@ -34,7 +34,12 @@ const _tabs = [
 
 const _types = {
   'All Types': <String>[],
-  'Transfers': ['send_money_out', 'send_money_in', 'schatz_transfer_out', 'schatz_transfer_in'],
+  'Transfers': [
+    'send_money_out',
+    'send_money_in',
+    'schatz_transfer_out',
+    'schatz_transfer_in',
+  ],
   'Airtime & data': ['airtime', 'data'],
   'Gift cards': ['giftcard_purchase', 'giftcard_received', 'schatz_purchase'],
   'Top-ups': ['topup'],
@@ -95,7 +100,9 @@ class _TransactionsPageState extends State<TransactionsPage> {
 
   List<Json> get _rows {
     final days = _ranges[_range] ?? 30;
-    final since = days == 0 ? null : DateTime.now().subtract(Duration(days: days));
+    final since = days == 0
+        ? null
+        : DateTime.now().subtract(Duration(days: days));
     final types = _types[_type] ?? const [];
     final q = _q.toLowerCase();
     return _all.where((t) {
@@ -277,16 +284,24 @@ class _TransactionsPageState extends State<TransactionsPage> {
               ],
             ),
             Text(
-              '${txnIsOut('${t['type']}') ? '-' : '+'}${amt(n(t['amount']), '${t['currency']}')}',
+              '${txnIsOut('${t['type']}') ? '-' : '+'}${txnAmt(t)}',
               textAlign: TextAlign.right,
               style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w700,
-                color: txnIsOut('${t['type']}') ? AppColors.text : AppColors.success,
+                color: txnIsOut('${t['type']}')
+                    ? AppColors.text
+                    : AppColors.success,
               ),
             ),
-            StatusChip(cap('${t['status']}'), kind: statusChip('${t['status']}')),
-            Text(str(t['counterparty_name']), style: const TextStyle(fontSize: 12)),
+            StatusChip(
+              cap('${t['status']}'),
+              kind: statusChip('${t['status']}'),
+            ),
+            Text(
+              str(t['counterparty_name']),
+              style: const TextStyle(fontSize: 12),
+            ),
             TwoLine(
               fmtDate(ts(t['created_at'])),
               fmtTime(ts(t['created_at'])),
@@ -299,15 +314,17 @@ class _TransactionsPageState extends State<TransactionsPage> {
           txnLook('${rows[i]['type']}').$1,
           txnLook('${rows[i]['type']}').$2,
         ),
-        title:
-            '${txnLabel('${rows[i]['type']}')} · ${amt(n(rows[i]['amount']), '${rows[i]['currency']}')}',
-        subtitle: '${str(rows[i]['user_name'])} · ${fmtDateTime(ts(rows[i]['created_at']))}',
+        title: '${txnLabel('${rows[i]['type']}')} · ${txnAmt(rows[i])}',
+        subtitle:
+            '${str(rows[i]['user_name'])} · ${fmtDateTime(ts(rows[i]['created_at']))}',
         trailing: StatusChip(
           cap('${rows[i]['status']}'),
           kind: statusChip('${rows[i]['status']}'),
         ),
       ),
-      empty: _loading ? 'Loading…' : (_error ?? 'No transactions match these filters.'),
+      empty: _loading
+          ? 'Loading…'
+          : (_error ?? 'No transactions match these filters.'),
       pageInfo: all.isEmpty
           ? 'No results'
           : 'Showing ${(page - 1) * _perPage + 1} to ${(page - 1) * _perPage + rows.length} of ${groupDigits(all.length)} transactions',
@@ -322,7 +339,10 @@ class _TransactionsPageState extends State<TransactionsPage> {
     final byType = asList(_stats['by_type']);
     final daily = asList(_stats['daily']);
     final total = byType.fold<double>(0, (a, b) => a + n(b['count']));
-    final maxDay = daily.fold<double>(1, (a, b) => n(b['count']) > a ? n(b['count']) : a);
+    final maxDay = daily.fold<double>(
+      1,
+      (a, b) => n(b['count']) > a ? n(b['count']) : a,
+    );
     final colors = [
       AppColors.brand,
       AppColors.success,
@@ -339,7 +359,11 @@ class _TransactionsPageState extends State<TransactionsPage> {
           centerBottom: 'entries',
           items: [
             for (final (i, b) in byType.take(6).indexed)
-              (txnLabel('${b['type']}'), n(b['count']), colors[i % colors.length]),
+              (
+                txnLabel('${b['type']}'),
+                n(b['count']),
+                colors[i % colors.length],
+              ),
           ],
         ),
         const SizedBox(height: 18),
@@ -365,7 +389,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
               Act(
                 txnLook('${t['type']}').$1,
                 txnLook('${t['type']}').$2,
-                '${txnLabel('${t['type']}')} · ${amt(n(t['amount']), '${t['currency']}')}',
+                '${txnLabel('${t['type']}')} · ${txnAmt(t)}',
                 ago(ts(t['created_at'])),
                 sub: str(t['user_name']),
               ),

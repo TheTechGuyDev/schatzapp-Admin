@@ -1,833 +1,507 @@
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/session.dart';
+import '../../data/live/admin_repo.dart' show friendlyError;
+import '../../data/live/fmt.dart';
+import '../../data/live/ops_repo.dart';
+import '../../data/live/users_repo.dart' show Json, asJson, asList;
 import '../../theme/app_colors.dart';
-import '../../widgets/adaptive_column.dart';
 import '../../widgets/avatar.dart';
 import '../../widgets/charts.dart';
+import '../../widgets/kit.dart';
 import '../../widgets/page_body.dart';
+import '../../widgets/table.dart';
 import '../../widgets/ui.dart';
-import 'dashboard_sample.dart';
+import '../users/user_profile_page.dart' show showTxnPanel;
 
-/// Dashboard laid out like the approved Admin Panel design:
-/// 5 stat cards, then a main column (chart + donut, recent table) and a
-/// right column (quick actions, rankings, overview ring, call to action).
-class DashboardPage extends StatelessWidget {
+/// Dashboard (live). Every block comes from admin_dashboard, which only
+/// returns the parts the signed-in admin's role may see (money figures need
+/// finance.view). Active users are measured by real activity in the app.
+class DashboardPage extends StatefulWidget {
   const DashboardPage({super.key});
 
   @override
+  State<DashboardPage> createState() => _DashboardPageState();
+}
+
+class _DashboardPageState extends State<DashboardPage> {
+  Json _d = {};
+  String? _error;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    try {
+      final d = await OpsRepo.instance.dashboard();
+      if (mounted) {
+        setState(() {
+          _d = d;
+          _error = null;
+          _loading = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = friendlyError(e);
+          _loading = false;
+        });
+      }
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    if (_error != null) {
+      return PageBody(
+        children: [
+          AppCard(
+            child: Column(
+              children: [
+                EmptyState(_error!, icon: Icons.cloud_off_rounded),
+                OutlineButtonBox(
+                  label: 'Try again',
+                  icon: Icons.refresh_rounded,
+                  onTap: _load,
+                ),
+                const SizedBox(height: 16),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+    if (_d.isEmpty) {
+      return const PageBody(
+        children: [
+          AppCard(
+            child: Padding(
+              padding: EdgeInsets.all(60),
+              child: Center(child: CircularProgressIndicator()),
+            ),
+          ),
+        ],
+      );
+    }
+    final hasTx = _d['transactions'] != null;
     return PageBody(
       children: [
-        const _HeadlineCards(),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Live figures · updated ${fmtTime(DateTime.now())}',
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+            ),
+            OutlineButtonBox(
+              label: _loading ? 'Refreshing…' : 'Refresh',
+              icon: Icons.refresh_rounded,
+              onTap: _loading ? null : _load,
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _Headline(d: _d),
         const SizedBox(height: 18),
         LayoutBuilder(
           builder: (context, c) {
-            const main = _MainColumn();
-            const side = _SideColumn();
+            final main = Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (hasTx) ...[
+                  ResponsiveRow(
+                    flex: const [7, 4],
+                    gap: 18,
+                    breakAt: 900,
+                    children: [
+                      _TxChart(d: _d),
+                      _Categories(d: _d),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  _Recent(d: _d),
+                ] else
+                  _Growth(d: _d),
+              ],
+            );
+            final side = Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const _QuickActions(),
+                const SizedBox(height: 18),
+                _TopCountries(d: _d),
+                const SizedBox(height: 18),
+                _UsersRing(d: _d),
+              ],
+            );
             if (c.maxWidth < 960) {
-              return const Column(children: [main, SizedBox(height: 18), side]);
+              return Column(children: [main, const SizedBox(height: 18), side]);
             }
-            return const Row(
+            return Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(flex: 49, child: main),
-                SizedBox(width: 18),
+                const SizedBox(width: 18),
                 Expanded(flex: 16, child: side),
               ],
             );
           },
         ),
         const SizedBox(height: 18),
-        const _UserStatistics(),
+        _UserStatistics(d: _d),
         const SizedBox(height: 18),
-        const ResponsiveRow(
-          flex: [5, 3, 4],
+        ResponsiveRow(
+          flex: const [5, 3, 4],
           breakAt: 960,
           gap: 18,
-          height: 380,
-          children: [_GrowthCard(), _FeatureUsageCard(), _AttentionCard()],
+          children: [
+            if (hasTx) _Growth(d: _d) else const SizedBox(),
+            _Features(d: _d),
+            _Attention(d: _d),
+          ],
         ),
         const SizedBox(height: 18),
-        const ResponsiveRow(
-          flex: [8, 4],
+        ResponsiveRow(
+          flex: const [8, 4],
           gap: 18,
-          height: 500,
-          children: [_CountriesCard(), _AlertsCard()],
+          breakAt: 960,
+          children: [
+            _Countries(d: _d),
+            _Alerts(d: _d),
+          ],
         ),
       ],
     );
   }
 }
 
-// ── Headline cards ──────────────────────────────────────────────────────────
+// ── Headline ────────────────────────────────────────────────────────────────
 
-class _HeadlineCards extends StatelessWidget {
-  const _HeadlineCards();
+class _Headline extends StatelessWidget {
+  const _Headline({required this.d});
+  final Json d;
 
   @override
   Widget build(BuildContext context) {
-    return const TileGrid(
+    final u = asJson(d['users']);
+    final t = d['transactions'] == null ? null : asJson(d['transactions']);
+    final m = d['money'] == null ? null : asJson(d['money']);
+    final a = asJson(d['attention']);
+    final prev = n(u['new_prev_7d']);
+    final growth = prev == 0
+        ? '${groupDigits(n(u['new_7d']))} new this week'
+        : '${((n(u['new_7d']) - prev) / prev * 100).toStringAsFixed(0)}% new vs last week';
+    return TileGrid(
       minTileWidth: 185,
       maxColumns: 5,
       gap: 18,
-      allowedColumns: [1, 2, 3, 5],
+      allowedColumns: const [1, 2, 3, 5],
       children: [
         StatCard(
           label: 'Total Users',
-          value: '12,480',
-          change: '12.8% vs last week',
+          value: groupDigits(n(u['total'])),
+          change: growth,
           icon: Icons.people_alt_rounded,
           color: AppColors.brand,
           background: AppColors.brandSoft,
-          spark: [9, 9.8, 9.3, 10.4, 9.9, 11.2, 10.6, 12.48],
         ),
         StatCard(
           label: 'Active Today',
-          value: '3,915',
-          change: '1.8% vs yesterday',
+          value: groupDigits(n(u['dau'])),
+          change:
+              '${groupDigits(n(u['wau']))} this week · ${groupDigits(n(u['mau']))} this month',
           icon: Icons.bolt_rounded,
           color: AppColors.success,
           background: AppColors.successSoft,
-          spark: [3.4, 3.6, 3.5, 3.88, 3.64, 3.79, 3.72, 3.91],
         ),
         StatCard(
-          label: 'Total Transactions',
-          value: '58,392',
-          change: '18.7% vs last week',
+          label: 'Transactions Today',
+          value: t == null ? '—' : groupDigits(n(t['today'])),
+          change: t == null
+              ? 'needs transactions access'
+              : '${groupDigits(n(t['count_30d']))} in 30 days',
           icon: Icons.swap_horiz_rounded,
-          color: AppColors.warning,
-          background: AppColors.warningSoft,
-          spark: [40, 46, 43, 50, 45, 52, 49, 58],
-        ),
-        StatCard(
-          label: 'Wallet Volume',
-          value: '₦48,200,000',
-          change: '9.1% vs last month',
-          icon: Icons.account_balance_wallet_rounded,
           color: AppColors.info,
           background: AppColors.infoSoft,
-          spark: [38, 41, 39, 43, 42, 45, 44, 48.2],
+        ),
+        StatCard(
+          label: 'Schatz in Wallets',
+          value: m == null ? '—' : sfz(n(m['sfz_in_wallets'])),
+          change: m == null
+              ? 'Finance only'
+              : '${sfz(n(m['deposits_30d_sfz']))} deposited (30d)',
+          icon: Icons.account_balance_wallet_outlined,
+          color: AppColors.warning,
+          background: AppColors.warningSoft,
         ),
         StatCard(
           label: 'Open Disputes',
-          value: '9',
-          change: '8.2% vs last week',
-          icon: Icons.gpp_maybe_rounded,
+          value: a['cases'] == null ? '—' : groupDigits(n(a['cases'])),
+          change: a['tickets'] == null
+              ? ''
+              : '${groupDigits(n(a['tickets']))} open support tickets',
+          icon: Icons.gavel_rounded,
           color: AppColors.danger,
           background: AppColors.dangerSoft,
           positive: false,
-          spark: [14, 12, 13, 11, 12, 10, 11, 9],
         ),
       ],
     );
   }
 }
 
-// ── Main column ─────────────────────────────────────────────────────────────
+// ── Transactions ────────────────────────────────────────────────────────────
 
-class _MainColumn extends StatelessWidget {
-  const _MainColumn();
-
-  @override
-  Widget build(BuildContext context) {
-    return const Column(
-      children: [
-        ResponsiveRow(
-          flex: [7, 5],
-          breakAt: 760,
-          gap: 18,
-          height: 330,
-          children: [_TransactionOverviewCard(), _CategoriesCard()],
-        ),
-        SizedBox(height: 18),
-        _RecentTransactionsTable(),
-      ],
-    );
-  }
-}
-
-class _SideColumn extends StatelessWidget {
-  const _SideColumn();
+class _TxChart extends StatelessWidget {
+  const _TxChart({required this.d});
+  final Json d;
 
   @override
   Widget build(BuildContext context) {
-    return const Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _QuickActionsCard(),
-        SizedBox(height: 18),
-        _TopCountriesCard(),
-        SizedBox(height: 18),
-        _UsersRingCard(),
-        SizedBox(height: 18),
-        _KycPromoCard(),
-      ],
-    );
-  }
-}
-
-Widget _periodDropdown(String label) =>
-    OutlineButtonBox(label: label, trailingChevron: true);
-
-class _Key extends StatelessWidget {
-  const _Key({required this.color, required this.label, this.dashed = false});
-  final Color color;
-  final String label;
-  final bool dashed;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (dashed)
-          Row(
-            children: [
-              for (var i = 0; i < 2; i++)
-                Container(
-                  width: 5,
-                  height: 2,
-                  margin: const EdgeInsets.only(right: 2),
-                  color: color,
-                ),
-            ],
-          )
-        else
-          Container(
-            width: 10,
-            height: 10,
-            decoration: BoxDecoration(
-              color: color,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-        const SizedBox(width: 7),
-        Text(
-          label,
-          style: const TextStyle(fontSize: 11.5, color: AppColors.navText),
-        ),
-      ],
-    );
-  }
-}
-
-// ── Transaction overview chart ──────────────────────────────────────────────
-
-class _TransactionOverviewCard extends StatelessWidget {
-  const _TransactionOverviewCard();
-
-  @override
-  Widget build(BuildContext context) {
+    final daily = asList(asJson(d['transactions'])['daily']);
     return AppCard(
       padding: 18,
-      child: AdaptiveColumn(
-        top: [
-          CardHeader(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const CardHeader(
             title: 'Transaction Overview',
-            trailing: _periodDropdown('This Week'),
+            subtitle:
+                'Ledger entries per day and Schatz transferred, last 14 days',
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            height: 230,
+            child: LineChart(
+              labels: [
+                for (final x in daily) fmtDate(ts(x['day'])).substring(0, 6),
+              ],
+              series: [
+                ChartSeries(
+                  name: 'Transactions',
+                  values: [for (final x in daily) n(x['count'])],
+                  color: AppColors.brand,
+                  fill: true,
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 10),
-          const Wrap(
-            spacing: 18,
-            runSpacing: 6,
-            children: [
-              _Key(color: AppColors.brand, label: 'Amount (₦)'),
-              _Key(color: AppColors.grey, label: 'Transactions', dashed: true),
-            ],
+          Text(
+            'Schatz transferred: ${sfz(daily.fold<double>(0, (a, x) => a + n(x['sfz'])))} in 14 days',
+            style: const TextStyle(
+              fontSize: 12,
+              color: AppColors.textSecondary,
+            ),
           ),
-          const SizedBox(height: 10),
         ],
-        middle: LineChart(
-          height: 230,
-          labels: DashboardSample.weekLabels,
-          series: [
-            ChartSeries(
-              name: 'Amount',
-              color: AppColors.brand,
-              values: DashboardSample.volume,
-              format: (v) => '₦${compactNumber(v)}',
-            ),
-            const ChartSeries(
-              name: 'Transactions',
-              color: AppColors.grey,
-              values: DashboardSample.txCount,
-              dashed: true,
-              secondary: true,
-            ),
-          ],
-        ),
       ),
     );
   }
 }
 
-// ── Volume by category donut ────────────────────────────────────────────────
-
-const _catColors = [
-  AppColors.brand,
-  AppColors.success,
-  AppColors.warning,
-  AppColors.danger,
-  AppColors.grey,
-];
-
-class _CategoriesCard extends StatelessWidget {
-  const _CategoriesCard();
+class _Categories extends StatelessWidget {
+  const _Categories({required this.d});
+  final Json d;
 
   @override
   Widget build(BuildContext context) {
-    final data = DashboardSample.txCategories;
-    final total = data.fold<double>(0, (a, b) => a + b.$2);
+    final c = asJson(asJson(d['transactions'])['by_category']);
+    final total = c.values.fold<double>(0, (a, v) => a + n(v));
+    const colors = [
+      AppColors.brand,
+      AppColors.info,
+      AppColors.pink,
+      AppColors.warning,
+    ];
+    return DonutCard(
+      title: 'Volume by Category',
+      subtitle: 'Last 30 days',
+      centerTop: groupDigits(total),
+      centerBottom: 'entries',
+      items: [
+        for (final (i, e) in c.entries.indexed)
+          (e.key, n(e.value), colors[i % colors.length]),
+      ],
+    );
+  }
+}
+
+class _Recent extends StatelessWidget {
+  const _Recent({required this.d});
+  final Json d;
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = asList(asJson(d['transactions'])['recent']);
+    const cols = [
+      Col('Reference', 16),
+      Col('User', 22),
+      Col('Type', 20),
+      Col('Amount', 16, align: TextAlign.right),
+      Col('Status', 12),
+      Col('When', 14),
+    ];
     return AppCard(
       padding: 18,
-      child: LayoutBuilder(
-        builder: (context, c) {
-          final compact = c.maxWidth < 380;
-          final side = c.maxWidth >= 280;
-          final donut = DonutChart(
-            values: [for (final d in data) d.$2],
-            colors: _catColors,
-            centerTop: '₦${compactNumber(total)}',
-            centerBottom: 'Total Volume',
-            size: compact ? 118 : 146,
-            stroke: compact ? 16 : 22,
-            fontSize: compact ? 17 : 22,
-          );
-          final legend = Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (var i = 0; i < data.length; i++)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          CardHeader(
+            title: 'Recent Transactions',
+            trailing: LinkText(
+              'View all',
+              onTap: () => context.go('/transactions'),
+            ),
+          ),
+          const SizedBox(height: 12),
+          if (rows.isEmpty)
+            const EmptyState(
+              'No transactions yet.',
+              icon: Icons.receipt_long_outlined,
+            )
+          else ...[
+            const TableHead(cols: cols),
+            for (final t in rows)
+              TableLine(
+                cols: cols,
+                onTap: () => showTxnPanel(context, t),
+                cells: [
+                  Text(
+                    shortRef('${t['reference']}'),
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontFamily: 'monospace',
+                    ),
+                  ),
+                  Row(
                     children: [
-                      Container(
-                        width: 9,
-                        height: 9,
-                        decoration: BoxDecoration(
-                          color: _catColors[i],
-                          borderRadius: BorderRadius.circular(2),
+                      Avatar(name: str(t['user_name'], '?'), size: 24),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          str(t['user_name']),
+                          style: const TextStyle(fontSize: 12),
                         ),
+                      ),
+                    ],
+                  ),
+                  Row(
+                    children: [
+                      TintIcon(
+                        txnLook('${t['type']}').$1,
+                        txnLook('${t['type']}').$2,
+                        size: 26,
                       ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          data[i].$1,
-                          overflow: TextOverflow.ellipsis,
+                          txnLabel('${t['type']}'),
                           style: const TextStyle(
-                            fontSize: 11.5,
-                            color: AppColors.navText,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
                           ),
-                        ),
-                      ),
-                      Text(
-                        compact
-                            ? '₦${compactNumber(data[i].$2)}'
-                            : '₦${compactNumber(data[i].$2)} (${(data[i].$2 / total * 100).toStringAsFixed(1)}%)',
-                        style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
                         ),
                       ),
                     ],
                   ),
-                ),
-            ],
-          );
-          return AdaptiveColumn(
-            top: [
-              CardHeader(
-                title: 'Volume by Category',
-                trailing: LinkText(
-                  compact ? 'View' : 'View Full Report',
-                  onTap: () => context.go('/reports'),
-                ),
-              ),
-              const SizedBox(height: 10),
-            ],
-            middle: side
-                ? Row(
-                    children: [
-                      donut,
-                      const SizedBox(width: 14),
-                      Expanded(child: legend),
-                    ],
-                  )
-                : Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [donut, const SizedBox(height: 14), legend],
+                  Text(
+                    '${txnIsOut('${t['type']}') ? '-' : '+'}${txnAmt(t)}',
+                    textAlign: TextAlign.right,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: txnIsOut('${t['type']}')
+                          ? AppColors.text
+                          : AppColors.success,
+                    ),
                   ),
-          );
-        },
-      ),
-    );
-  }
-}
-
-// ── Recent transactions table ───────────────────────────────────────────────
-
-const _txFlex = [15, 19, 15, 13, 11, 12, 6];
-
-class _RecentTransactionsTable extends StatelessWidget {
-  const _RecentTransactionsTable();
-
-  @override
-  Widget build(BuildContext context) {
-    return AppCard(
-      padding: 0,
-      child: LayoutBuilder(
-        builder: (context, c) {
-          final narrow = c.maxWidth < 760;
-          final filters = Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            children: const [
-              OutlineButtonBox(
-                label: 'All Status',
-                icon: Icons.tune_rounded,
-                trailingChevron: true,
+                  StatusChip(
+                    cap('${t['status']}'),
+                    kind: statusChip('${t['status']}'),
+                  ),
+                  Text(
+                    ago(ts(t['created_at'])),
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ],
               ),
-              OutlineButtonBox(
-                label: 'Nov 17, 2026 - Nov 23, 2026',
-                icon: Icons.calendar_today_outlined,
-              ),
-              OutlineButtonBox(
-                label: 'Filters',
-                icon: Icons.filter_alt_outlined,
-              ),
-            ],
-          );
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
-                child: narrow
-                    ? Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'Recent Transactions',
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          filters,
-                        ],
-                      )
-                    : Row(
-                        children: [
-                          const Expanded(
-                            child: Text(
-                              'Recent Transactions',
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                          filters,
-                        ],
-                      ),
-              ),
-              if (!narrow) const _TxHeader(),
-              for (final t in DashboardSample.transactions)
-                narrow ? _TxTile(t) : _TxRowView(t),
-              _Pagination(narrow: narrow),
-            ],
-          );
-        },
-      ),
-    );
-  }
-}
-
-class _TxHeader extends StatelessWidget {
-  const _TxHeader();
-
-  @override
-  Widget build(BuildContext context) {
-    const labels = [
-      'TRANSACTION ID',
-      'USER',
-      'TYPE',
-      'AMOUNT',
-      'STATUS',
-      'DATE',
-      'ACTIONS',
-    ];
-    return Container(
-      color: const Color(0xFFFAFAFC),
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-      child: Row(
-        children: [
-          for (var i = 0; i < labels.length; i++)
-            Expanded(
-              flex: _txFlex[i],
-              child: Text(
-                labels[i],
-                textAlign: i == labels.length - 1
-                    ? TextAlign.center
-                    : TextAlign.left,
-                style: const TextStyle(
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 0.3,
-                  color: AppColors.navText,
-                ),
-              ),
-            ),
+          ],
         ],
       ),
     );
   }
 }
 
-(IconData, Color) _kindIcon(String kind) => switch (kind) {
-  'transfer' => (Icons.swap_horiz_rounded, AppColors.brand),
-  'airtime' => (Icons.phone_android_rounded, AppColors.warning),
-  'data' => (Icons.wifi_rounded, AppColors.info),
-  'topup' => (Icons.add_card_rounded, AppColors.success),
-  'giftcard' => (Icons.card_giftcard_rounded, AppColors.pink),
-  _ => (Icons.receipt_long_rounded, AppColors.textSecondary),
-};
+// ── Side column ─────────────────────────────────────────────────────────────
 
-class _TxRowView extends StatelessWidget {
-  const _TxRowView(this.t);
-  final TxRow t;
+class _QuickActions extends StatelessWidget {
+  const _QuickActions();
 
   @override
   Widget build(BuildContext context) {
-    final k = _kindIcon(t.kind);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-      decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: AppColors.border)),
+    final s = AdminSession.instance;
+    final actions = [
+      (
+        Icons.verified_user_rounded,
+        'Review KYC',
+        AppColors.success,
+        AppColors.successSoft,
+        '/kyc',
+        'kyc.view',
       ),
-      child: Row(
-        children: [
-          Expanded(
-            flex: _txFlex[0],
-            child: Text(
-              t.ref,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 12,
-                color: AppColors.brand,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-          Expanded(
-            flex: _txFlex[1],
-            child: Row(
-              children: [
-                Avatar(name: t.user, size: 32),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        t.user,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      Text(
-                        t.email,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 10.5,
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            flex: _txFlex[2],
-            child: Row(
-              children: [
-                Icon(k.$1, size: 18, color: k.$2),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        t.type,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                      Text(
-                        t.detail,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 10.5,
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            flex: _txFlex[3],
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  t.amount,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                Text(
-                  'Fee: ${t.fee}',
-                  style: const TextStyle(
-                    fontSize: 10.5,
-                    color: AppColors.textSecondary,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            flex: _txFlex[4],
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: StatusChip(t.status, kind: StatusChip.kindFor(t.status)),
-            ),
-          ),
-          Expanded(
-            flex: _txFlex[5],
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(t.date, style: const TextStyle(fontSize: 11.5)),
-                Text(
-                  t.time,
-                  style: const TextStyle(
-                    fontSize: 10.5,
-                    color: AppColors.textSecondary,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            flex: _txFlex[6],
-            child: Center(
-              child: Container(
-                width: 30,
-                height: 28,
-                decoration: BoxDecoration(
-                  border: Border.all(color: AppColors.border),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: const Icon(
-                  Icons.more_horiz_rounded,
-                  size: 16,
-                  color: AppColors.textSecondary,
-                ),
-              ),
-            ),
-          ),
-        ],
+      (
+        Icons.add_card_rounded,
+        'Deposits',
+        AppColors.info,
+        AppColors.infoSoft,
+        '/deposits',
+        'deposits.view',
       ),
-    );
-  }
-}
-
-class _TxTile extends StatelessWidget {
-  const _TxTile(this.t);
-  final TxRow t;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-      decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: AppColors.border)),
+      (
+        Icons.support_agent_rounded,
+        'Tickets',
+        AppColors.brand,
+        AppColors.brandSoft,
+        '/support',
+        'support.view',
       ),
-      child: Row(
-        children: [
-          Avatar(name: t.user, size: 36),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  t.user,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  '${t.type} · ${t.ref}',
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 11,
-                    color: AppColors.textSecondary,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(
-                t.amount,
-                style: const TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 4),
-              StatusChip(t.status, kind: StatusChip.kindFor(t.status)),
-            ],
-          ),
-        ],
+      (
+        Icons.campaign_rounded,
+        'Notify',
+        AppColors.warning,
+        AppColors.warningSoft,
+        '/notifications',
+        'notifications.view',
       ),
-    );
-  }
-}
-
-class _Pagination extends StatelessWidget {
-  const _Pagination({required this.narrow});
-  final bool narrow;
-
-  @override
-  Widget build(BuildContext context) {
-    Widget box(Widget child, {bool active = false}) => Container(
-      constraints: const BoxConstraints(minWidth: 32),
-      height: 32,
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: active ? AppColors.brand : Colors.white,
-        borderRadius: BorderRadius.circular(7),
-        border: Border.all(color: active ? AppColors.brand : AppColors.border),
+      (
+        Icons.upload_rounded,
+        'Reports',
+        AppColors.info,
+        AppColors.infoSoft,
+        '/reports',
+        'reports.view',
       ),
-      child: DefaultTextStyle.merge(
-        style: TextStyle(
-          fontSize: 12,
-          color: active ? Colors.white : AppColors.text,
-          fontWeight: FontWeight.w500,
-        ),
-        child: child,
+      (
+        Icons.description_rounded,
+        'Audit Logs',
+        AppColors.brand,
+        AppColors.brandSoft,
+        '/audit-logs',
+        'audit.view',
       ),
-    );
-    final pages = Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: [
-        box(const Icon(Icons.chevron_left_rounded, size: 16)),
-        box(const Text('1'), active: true),
-        box(const Text('2')),
-        box(const Text('3')),
-        box(const Text('...')),
-        box(const Text('11,679')),
-        box(const Icon(Icons.chevron_right_rounded, size: 16)),
-      ],
-    );
-    const info = Text(
-      'Showing 1 to 5 of 58,392 transactions',
-      style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
-    );
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 14, 18, 16),
-      child: narrow
-          ? Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [info, const SizedBox(height: 10), pages],
-            )
-          : Row(
-              children: [
-                const Expanded(child: info),
-                pages,
-                const SizedBox(width: 14),
-                const OutlineButtonBox(
-                  label: '5 / page',
-                  trailingChevron: true,
-                ),
-              ],
-            ),
-    );
-  }
-}
-
-// ── Right column cards ──────────────────────────────────────────────────────
-
-class _QuickActionsCard extends StatelessWidget {
-  const _QuickActionsCard();
-
-  static const _actions = [
-    (
-      Icons.person_add_alt_1_rounded,
-      'Add Admin',
-      AppColors.brand,
-      AppColors.brandSoft,
-      '/roles',
-    ),
-    (
-      Icons.verified_user_rounded,
-      'Review KYC',
-      AppColors.success,
-      AppColors.successSoft,
-      '/kyc',
-    ),
-    (
-      Icons.upload_rounded,
-      'Export Report',
-      AppColors.info,
-      AppColors.infoSoft,
-      '/reports',
-    ),
-    (
-      Icons.campaign_rounded,
-      'Send Notification',
-      AppColors.warning,
-      AppColors.warningSoft,
-      '/notifications',
-    ),
-    (
-      Icons.block_rounded,
-      'Restrict Account',
-      AppColors.danger,
-      AppColors.dangerSoft,
-      '/users',
-    ),
-    (
-      Icons.description_rounded,
-      'Audit Logs',
-      AppColors.brand,
-      AppColors.brandSoft,
-      '/audit-logs',
-    ),
-  ];
-
-  @override
-  Widget build(BuildContext context) {
+    ].where((a) => s.can(a.$6)).toList();
     return AppCard(
       padding: 16,
       child: Column(
@@ -840,1021 +514,530 @@ class _QuickActionsCard extends StatelessWidget {
             maxColumns: 3,
             gap: 8,
             children: [
-              for (final a in _actions)
-                _ActionTile(
-                  icon: a.$1,
-                  label: a.$2,
-                  color: a.$3,
-                  background: a.$4,
+              for (final a in actions)
+                InkWell(
+                  borderRadius: BorderRadius.circular(10),
                   onTap: () => context.go(a.$5),
-                ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ActionTile extends StatefulWidget {
-  const _ActionTile({
-    required this.icon,
-    required this.label,
-    required this.color,
-    required this.background,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final Color color;
-  final Color background;
-  final VoidCallback onTap;
-
-  @override
-  State<_ActionTile> createState() => _ActionTileState();
-}
-
-class _ActionTileState extends State<_ActionTile> {
-  bool _hover = false;
-
-  @override
-  Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 140),
-          height: 74,
-          padding: const EdgeInsets.symmetric(horizontal: 4),
-          decoration: BoxDecoration(
-            color: _hover ? AppColors.hover : Colors.white,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: _hover
-                  ? AppColors.brand.withValues(alpha: 0.35)
-                  : AppColors.border,
-            ),
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              IconCircle(
-                icon: widget.icon,
-                color: widget.color,
-                background: widget.background,
-                size: 26,
-              ),
-              const SizedBox(height: 6),
-              Text(
-                widget.label,
-                textAlign: TextAlign.center,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w500,
-                  height: 1.2,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _CountryCode extends StatelessWidget {
-  const _CountryCode(this.code, {this.size = 32});
-  final String code;
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: size,
-      height: size,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: AppColors.brandSoft,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Text(
-        code,
-        style: const TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w700,
-          color: AppColors.brand,
-        ),
-      ),
-    );
-  }
-}
-
-class _TopCountriesCard extends StatelessWidget {
-  const _TopCountriesCard();
-
-  @override
-  Widget build(BuildContext context) {
-    return AppCard(
-      padding: 16,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          CardHeader(
-            title: 'Top Countries',
-            trailing: LinkText('View All', onTap: () => context.go('/users')),
-          ),
-          const SizedBox(height: 10),
-          for (final c in DashboardSample.topCountries)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 7),
-              child: Row(
-                children: [
-                  _CountryCode(c.$1),
-                  const SizedBox(width: 10),
-                  Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
                     child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          c.$2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const SizedBox(height: 5),
                         Container(
-                          height: 5,
+                          width: 40,
+                          height: 40,
                           decoration: BoxDecoration(
-                            color: const Color(0xFFF0EEF6),
-                            borderRadius: BorderRadius.circular(4),
+                            color: a.$4,
+                            borderRadius: BorderRadius.circular(10),
                           ),
-                          child: FractionallySizedBox(
-                            alignment: Alignment.centerLeft,
-                            widthFactor: c.$4,
-                            child: Container(
-                              decoration: BoxDecoration(
-                                gradient: AppColors.brandGradient,
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                            ),
+                          child: Icon(a.$1, size: 20, color: a.$3),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          a.$2,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(width: 10),
-                  SizedBox(
-                    width: 52,
-                    child: Text(
-                      groupDigits(c.$3),
-                      textAlign: TextAlign.right,
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _UsersRingCard extends StatelessWidget {
-  const _UsersRingCard();
-
-  @override
-  Widget build(BuildContext context) {
-    const active = 7842.0, inactive = 4334.0, limited = 304.0;
-    const total = active + inactive + limited;
-    return AppCard(
-      padding: 16,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          CardHeader(
-            title: 'Users Overview',
-            trailing: LinkText(
-              'View Report',
-              onTap: () => context.go('/reports'),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              DonutChart(
-                values: const [active, inactive, limited],
-                colors: const [
-                  AppColors.success,
-                  AppColors.warning,
-                  Color(0xFFD1D5DB),
-                ],
-                centerTop: '${(active / total * 100).round()}%',
-                centerBottom: 'Active',
-                size: 104,
-                stroke: 11,
-                gap: 0,
-                fontSize: 18,
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  children: [
-                    _ringLegend(AppColors.success, 'Active', active, total),
-                    _ringLegend(AppColors.warning, 'Inactive', inactive, total),
-                    _ringLegend(
-                      const Color(0xFFD1D5DB),
-                      'Restricted',
-                      limited,
-                      total,
-                    ),
-                  ],
                 ),
-              ),
             ],
           ),
         ],
       ),
     );
   }
-
-  Widget _ringLegend(Color color, String label, double v, double total) =>
-      Padding(
-        padding: const EdgeInsets.symmetric(vertical: 5),
-        child: Row(
-          children: [
-            Container(
-              width: 9,
-              height: 9,
-              decoration: BoxDecoration(
-                color: color,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-            const SizedBox(width: 7),
-            Expanded(
-              child: Text(
-                label,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 11, color: AppColors.navText),
-              ),
-            ),
-            Text(
-              '${groupDigits(v)} (${(v / total * 100).round()}%)',
-              style: const TextStyle(
-                fontSize: 10.5,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
-        ),
-      );
 }
 
-class _KycPromoCard extends StatelessWidget {
-  const _KycPromoCard();
+class _TopCountries extends StatelessWidget {
+  const _TopCountries({required this.d});
+  final Json d;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(12),
-        gradient: const LinearGradient(
-          colors: [Color(0xFFF4EFFF), Color(0xFFFBF9FF)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        border: Border.all(color: const Color(0xFFE9E1FF)),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 78,
-            height: 78,
-            decoration: BoxDecoration(
-              gradient: AppColors.brandGradient,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: const Icon(
-              Icons.verified_user_rounded,
-              color: Colors.white,
-              size: 40,
-            ),
+    final c = asList(d['countries']);
+    final total = c.fold<double>(0, (a, x) => a + n(x['users']));
+    return BarsCard(
+      title: 'Top Countries',
+      subtitle: 'By phone number',
+      items: [
+        for (final x in c.take(5))
+          (
+            str(x['name']),
+            total == 0 ? 0.0 : n(x['users']) / total,
+            groupDigits(n(x['users'])),
+            AppColors.brand,
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Pending KYC Reviews',
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 4),
-                const Text(
-                  '126 users are waiting for identity verification.',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: AppColors.textSecondary,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Material(
-                  color: AppColors.brand,
-                  borderRadius: BorderRadius.circular(6),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(6),
-                    onTap: () => context.go('/kyc'),
-                    child: const Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 7,
-                      ),
-                      child: Text(
-                        'Review Now',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
+      ],
     );
   }
 }
 
-// ── User statistics (10 metrics) ────────────────────────────────────────────
+class _UsersRing extends StatelessWidget {
+  const _UsersRing({required this.d});
+  final Json d;
+
+  @override
+  Widget build(BuildContext context) {
+    final u = asJson(d['users']);
+    final total = n(u['total']);
+    return DonutCard(
+      title: 'Users Overview',
+      centerTop: total == 0
+          ? '0%'
+          : '${(n(u['active_30d']) / total * 100).round()}%',
+      centerBottom: 'active (30d)',
+      items: [
+        ('Active', n(u['active_30d']), AppColors.success),
+        ('Inactive', n(u['inactive']), AppColors.grey),
+        ('Restricted', n(u['restricted']), AppColors.warning),
+        ('Suspended', n(u['suspended']), AppColors.pink),
+        ('Blocked', n(u['blocked']), AppColors.danger),
+      ],
+    );
+  }
+}
+
+// ── User statistics ─────────────────────────────────────────────────────────
 
 class _UserStatistics extends StatelessWidget {
-  const _UserStatistics();
-
-  static const _style = <(IconData, Color, Color)>[
-    (Icons.people_alt_outlined, AppColors.brand, AppColors.brandSoft),
-    (Icons.trending_up_rounded, AppColors.success, AppColors.successSoft),
-    (Icons.today_rounded, AppColors.teal, AppColors.tealSoft),
-    (Icons.date_range_rounded, AppColors.info, AppColors.infoSoft),
-    (Icons.calendar_month_rounded, AppColors.brand, AppColors.brandSoft),
-    (Icons.bedtime_outlined, AppColors.textSecondary, Color(0xFFF3F4F6)),
-    (Icons.pause_circle_outline_rounded, AppColors.pink, AppColors.pinkSoft),
-    (Icons.lock_outline_rounded, AppColors.warning, AppColors.warningSoft),
-    (Icons.block_rounded, AppColors.danger, AppColors.dangerSoft),
-    (Icons.delete_outline_rounded, AppColors.textSecondary, Color(0xFFF3F4F6)),
-  ];
+  const _UserStatistics({required this.d});
+  final Json d;
 
   @override
   Widget build(BuildContext context) {
-    return AppCard(
-      padding: 18,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          CardHeader(
-            title: 'User Statistics',
-            subtitle: 'Active means real use of the app (messages, calls, stories or wallet), not just a sign-in.',
-            trailing: LinkText('View Users', onTap: () => context.go('/users')),
-          ),
-          const SizedBox(height: 16),
-          TileGrid(
-            minTileWidth: 150,
-            maxColumns: 5,
-            allowedColumns: const [2, 5],
-            gap: 12,
-            children: [
-              for (var i = 0; i < DashboardSample.userStats.length; i++)
-                _MiniStat(
-                  label: DashboardSample.userStats[i].$1,
-                  value: groupDigits(DashboardSample.userStats[i].$2),
-                  hint: DashboardSample.userStats[i].$3,
-                  style: _style[i],
-                ),
-            ],
-          ),
-        ],
+    final u = asJson(d['users']);
+    final items = [
+      ('Registered', u['total'], Icons.people_alt_outlined, AppColors.brand),
+      ('Active (30d)', u['active_30d'], Icons.bolt_rounded, AppColors.success),
+      ('Daily active', u['dau'], Icons.today_rounded, AppColors.success),
+      ('Weekly active', u['wau'], Icons.date_range_rounded, AppColors.info),
+      (
+        'Monthly active',
+        u['mau'],
+        Icons.calendar_month_rounded,
+        AppColors.info,
       ),
-    );
-  }
-}
-
-class _MiniStat extends StatelessWidget {
-  const _MiniStat({
-    required this.label,
-    required this.value,
-    required this.hint,
-    required this.style,
-  });
-
-  final String label;
-  final String value;
-  final String hint;
-  final (IconData, Color, Color) style;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AppColors.border),
+      ('Inactive', u['inactive'], Icons.bedtime_outlined, AppColors.grey),
+      (
+        'Suspended',
+        u['suspended'],
+        Icons.pause_circle_outline_rounded,
+        AppColors.pink,
       ),
-      child: Row(
-        children: [
-          IconCircle(
-            icon: style.$1,
-            color: style.$2,
-            background: style.$3,
-            size: 36,
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    color: AppColors.textSecondary,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  value,
-                  style: const TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                Text(
-                  hint,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 10,
-                    color: AppColors.textMuted,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
+      (
+        'Restricted',
+        u['restricted'],
+        Icons.lock_outline_rounded,
+        AppColors.warning,
       ),
-    );
-  }
-}
-
-// ── User growth chart ───────────────────────────────────────────────────────
-
-class _GrowthCard extends StatelessWidget {
-  const _GrowthCard();
-
-  @override
-  Widget build(BuildContext context) {
-    return AppCard(
-      padding: 18,
-      child: AdaptiveColumn(
-        top: [
-          CardHeader(
-            title: 'User Growth & Activity',
-            trailing: _periodDropdown('This Week'),
-          ),
-          const SizedBox(height: 10),
-          const Wrap(
-            spacing: 18,
-            runSpacing: 6,
-            children: [
-              _Key(color: AppColors.brand, label: 'Daily active users'),
-              _Key(color: AppColors.teal, label: 'New signups', dashed: true),
-            ],
-          ),
-          const SizedBox(height: 10),
-        ],
-        middle: const LineChart(
-          height: 250,
-          labels: DashboardSample.weekLabels,
-          series: [
-            ChartSeries(
-              name: 'Daily active users',
-              color: AppColors.brand,
-              values: DashboardSample.dau,
-              fill: true,
-            ),
-            ChartSeries(
-              name: 'New signups',
-              color: AppColors.teal,
-              values: DashboardSample.signups,
-              dashed: true,
-            ),
-          ],
-        ),
+      ('Blocked', u['blocked'], Icons.block_rounded, AppColors.danger),
+      (
+        'Deleted',
+        u['deleted'],
+        Icons.person_remove_outlined,
+        AppColors.textSecondary,
       ),
-    );
-  }
-}
-
-// ── Feature usage ───────────────────────────────────────────────────────────
-
-class _FeatureUsageCard extends StatelessWidget {
-  const _FeatureUsageCard();
-
-  @override
-  Widget build(BuildContext context) {
+    ];
     return AppCard(
       padding: 18,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const CardHeader(
-            title: 'Feature Usage',
-            subtitle: 'Share of active users, last 7 days',
+            title: 'User Statistics',
+            subtitle: 'Active = used the app (messages, calls, stories, wallet or app open), not just registered',
           ),
-          const SizedBox(height: 18),
-          for (final f in DashboardSample.featureUsage)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 18),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
+          const SizedBox(height: 14),
+          TileGrid(
+            minTileWidth: 150,
+            maxColumns: 5,
+            gap: 12,
+            children: [
+              for (final i in items)
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    border: Border.all(color: AppColors.border),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Row(
                     children: [
-                      Expanded(
-                        child: Text(
-                          f.$1,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: AppColors.navText,
-                          ),
-                        ),
-                      ),
-                      Text(
-                        '${(f.$2 * 100).round()}%',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
+                      TintIcon(i.$3, i.$4, size: 34),
+                      const SizedBox(width: 10),
+                      Expanded(child: TwoLine(groupDigits(n(i.$2)), i.$1)),
                     ],
                   ),
-                  const SizedBox(height: 7),
-                  Container(
-                    height: 7,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFF0EEF6),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: FractionallySizedBox(
-                      alignment: Alignment.centerLeft,
-                      widthFactor: f.$2,
-                      child: Container(
-                        decoration: BoxDecoration(
-                          gradient: AppColors.brandGradient,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
+                ),
+            ],
+          ),
         ],
       ),
     );
   }
 }
 
-// ── Needs attention ─────────────────────────────────────────────────────────
-
-(IconData, Color, Color) _levelStyle(Level l) => switch (l) {
-  Level.critical => (
-    Icons.error_outline_rounded,
-    AppColors.danger,
-    AppColors.dangerSoft,
-  ),
-  Level.warning => (
-    Icons.warning_amber_rounded,
-    AppColors.warning,
-    AppColors.warningSoft,
-  ),
-  Level.info => (
-    Icons.info_outline_rounded,
-    AppColors.info,
-    AppColors.infoSoft,
-  ),
-  Level.normal => (
-    Icons.check_circle_outline_rounded,
-    AppColors.success,
-    AppColors.successSoft,
-  ),
-};
-
-class _AttentionCard extends StatelessWidget {
-  const _AttentionCard();
+class _Growth extends StatelessWidget {
+  const _Growth({required this.d});
+  final Json d;
 
   @override
   Widget build(BuildContext context) {
+    final g = asList(d['growth']);
     return AppCard(
       padding: 18,
-      child: AdaptiveColumn(
-        top: const [
-          CardHeader(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const CardHeader(
+            title: 'User Growth & Activity',
+            subtitle: 'Last 30 days',
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            height: 250,
+            child: LineChart(
+              labels: [
+                for (final x in g) fmtDate(ts(x['day'])).substring(0, 6),
+              ],
+              series: [
+                ChartSeries(
+                  name: 'Daily active users',
+                  values: [for (final x in g) n(x['active'])],
+                  color: AppColors.brand,
+                  fill: true,
+                ),
+                ChartSeries(
+                  name: 'New sign-ups',
+                  values: [for (final x in g) n(x['signups'])],
+                  color: AppColors.success,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Features extends StatelessWidget {
+  const _Features({required this.d});
+  final Json d;
+
+  @override
+  Widget build(BuildContext context) {
+    final f = asJson(d['features']);
+    final base = n(f['active_7d']) == 0 ? 1 : n(f['active_7d']);
+    final items = [
+      ('Chats', f['messages'], AppColors.brand),
+      ('Stories', f['stories'], AppColors.pink),
+      ('Calls', f['calls'], AppColors.info),
+      ('Wallet', f['wallet'], AppColors.warning),
+      ('Gift cards', f['giftcards'], AppColors.success),
+      ('Airtime & data', f['airtime'], AppColors.teal),
+    ];
+    return BarsCard(
+      title: 'Feature Usage',
+      subtitle:
+          'Share of ${groupDigits(n(f['active_7d']))} active users, last 7 days',
+      items: [
+        for (final i in items)
+          (
+            (i.$1),
+            (n(i.$2) / base).clamp(0.0, 1.0),
+            '${(n(i.$2) / base * 100).round()}%',
+            i.$3,
+          ),
+      ],
+    );
+  }
+}
+
+class _Attention extends StatelessWidget {
+  const _Attention({required this.d});
+  final Json d;
+
+  @override
+  Widget build(BuildContext context) {
+    final a = asJson(d['attention']);
+    final items = [
+      (
+        'kyc',
+        'KYC submissions to review',
+        Icons.verified_user_outlined,
+        '/kyc',
+        AppColors.success,
+      ),
+      (
+        'deposits',
+        'Top-ups waiting for approval',
+        Icons.add_card_rounded,
+        '/deposits',
+        AppColors.info,
+      ),
+      (
+        'approvals',
+        'Super Admin approvals',
+        Icons.how_to_reg_outlined,
+        '/settings?tab=approvals',
+        AppColors.danger,
+      ),
+      (
+        'adjustments',
+        'Wallet adjustments to approve',
+        Icons.tune_rounded,
+        '/wallets',
+        AppColors.warning,
+      ),
+      (
+        'cases',
+        'Open disputes',
+        Icons.gavel_rounded,
+        '/disputes',
+        AppColors.danger,
+      ),
+      (
+        'tickets',
+        'Open support tickets',
+        Icons.support_agent_rounded,
+        '/support',
+        AppColors.brand,
+      ),
+      (
+        'reports',
+        'Reported messages',
+        Icons.flag_outlined,
+        '/moderation',
+        AppColors.danger,
+      ),
+      (
+        'names',
+        'Name change requests',
+        Icons.badge_outlined,
+        '/requests',
+        AppColors.warning,
+      ),
+      (
+        'stuck',
+        'Purchases stuck in pending',
+        Icons.hourglass_bottom_rounded,
+        '/transactions',
+        AppColors.danger,
+      ),
+    ].where((i) => a.containsKey(i.$1)).toList();
+    final open = items.where((i) => n(a[i.$1]) > 0).toList();
+    return AppCard(
+      padding: 16,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const CardHeader(
             title: 'Needs Attention',
             subtitle: 'Items waiting for an admin',
           ),
-          SizedBox(height: 6),
-        ],
-        middle: ListView(
-          shrinkWrap: true,
-          physics: const ClampingScrollPhysics(),
-          padding: EdgeInsets.zero,
-          children: [
-            for (final a in DashboardSample.attention) _AttentionRow(a),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _AttentionRow extends StatelessWidget {
-  const _AttentionRow(this.a);
-  final AttentionItem a;
-
-  @override
-  Widget build(BuildContext context) {
-    final st = _levelStyle(a.level);
-    return InkWell(
-      borderRadius: BorderRadius.circular(8),
-      onTap: () => context.go(a.route),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 8),
-        decoration: const BoxDecoration(
-          border: Border(bottom: BorderSide(color: AppColors.border)),
-        ),
-        child: Row(
-          children: [
-            IconCircle(icon: st.$1, color: st.$2, background: st.$3, size: 32),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    a.label,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  Text(
-                    a.hint,
-                    style: const TextStyle(
-                      fontSize: 10.5,
-                      color: AppColors.textSecondary,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Text(
-              groupDigits(a.count),
-              style: const TextStyle(
-                fontSize: 13.5,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const Icon(
-              Icons.chevron_right_rounded,
-              size: 18,
-              color: AppColors.textMuted,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// ── Users by country (full table with search) ───────────────────────────────
-
-class _CountriesCard extends StatefulWidget {
-  const _CountriesCard();
-
-  @override
-  State<_CountriesCard> createState() => _CountriesCardState();
-}
-
-class _CountriesCardState extends State<_CountriesCard> {
-  String _query = '';
-
-  @override
-  Widget build(BuildContext context) {
-    final rows = DashboardSample.countries
-        .where((c) => c.name.toLowerCase().contains(_query.toLowerCase()))
-        .take(8)
-        .toList();
-
-    return AppCard(
-      padding: 18,
-      child: LayoutBuilder(
-        builder: (context, c) {
-          final narrow = c.maxWidth < 620;
-          final search = SearchBox(
-            hint: 'Search country...',
-            width: narrow ? c.maxWidth : 220,
-            onChanged: (v) => setState(() => _query = v),
-          );
-          return AdaptiveColumn(
-            top: [
-              CardHeader(
-                title: 'Users by Country',
-                subtitle: 'Registered, active, inactive and restricted users',
-                trailing: narrow ? null : search,
-              ),
-              if (narrow) ...[const SizedBox(height: 12), search],
-              const SizedBox(height: 12),
-              if (!narrow) const _CountryHeaderRow(),
-            ],
-            middle: rows.isEmpty
-                ? const Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Text(
-                      'No country matches your search.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: AppColors.textSecondary),
-                    ),
-                  )
-                : ListView(
-                    shrinkWrap: true,
-                    physics: const ClampingScrollPhysics(),
-                    padding: EdgeInsets.zero,
-                    children: [
-                      for (final r in rows)
-                        narrow ? _CountryTile(r) : _CountryRow(r),
-                    ],
-                  ),
-          );
-        },
-      ),
-    );
-  }
-}
-
-const _countryFlex = [4, 2, 2, 2, 2, 2];
-
-class _CountryHeaderRow extends StatelessWidget {
-  const _CountryHeaderRow();
-
-  @override
-  Widget build(BuildContext context) {
-    const labels = [
-      'COUNTRY',
-      'REGISTERED',
-      'ACTIVE',
-      'INACTIVE',
-      'RESTRICTED',
-      'NEW (30D)',
-    ];
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-      decoration: BoxDecoration(
-        color: const Color(0xFFFAFAFC),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Row(
-        children: [
-          for (var i = 0; i < labels.length; i++)
-            Expanded(
-              flex: _countryFlex[i],
-              child: Text(
-                labels[i],
-                textAlign: i == 0 ? TextAlign.left : TextAlign.right,
-                style: const TextStyle(
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 0.3,
-                  color: AppColors.navText,
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _CountryRow extends StatelessWidget {
-  const _CountryRow(this.c);
-  final CountryStat c;
-
-  @override
-  Widget build(BuildContext context) {
-    Widget num(int v, int flex, {Color? color}) => Expanded(
-      flex: flex,
-      child: Text(
-        groupDigits(v),
-        textAlign: TextAlign.right,
-        style: TextStyle(fontSize: 12, color: color ?? AppColors.text),
-      ),
-    );
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-      decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: AppColors.border)),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            flex: _countryFlex[0],
-            child: Row(
-              children: [
-                _CountryCode(c.code, size: 28),
-                const SizedBox(width: 10),
-                Flexible(
-                  child: Text(
-                    c.name,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          num(c.registered, _countryFlex[1]),
-          num(c.active, _countryFlex[2], color: AppColors.success),
-          num(c.inactive, _countryFlex[3], color: AppColors.textSecondary),
-          num(c.restricted, _countryFlex[4], color: AppColors.danger),
-          num(c.newThisMonth, _countryFlex[5], color: AppColors.brand),
-        ],
-      ),
-    );
-  }
-}
-
-class _CountryTile extends StatelessWidget {
-  const _CountryTile(this.c);
-  final CountryStat c;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 10),
-      decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: AppColors.border)),
-      ),
-      child: Row(
-        children: [
-          _CountryCode(c.code),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  c.name,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  'Active ${groupDigits(c.active)} · Inactive ${groupDigits(c.inactive)} · Restricted ${c.restricted}',
-                  style: const TextStyle(
-                    fontSize: 11,
-                    color: AppColors.textSecondary,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(
-                groupDigits(c.registered),
-                style: const TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              Text(
-                '+${c.newThisMonth} new',
-                style: const TextStyle(fontSize: 10.5, color: AppColors.brand),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ── Recent alerts ───────────────────────────────────────────────────────────
-
-class _AlertsCard extends StatelessWidget {
-  const _AlertsCard();
-
-  @override
-  Widget build(BuildContext context) {
-    return AppCard(
-      padding: 18,
-      child: AdaptiveColumn(
-        top: [
-          CardHeader(
-            title: 'Recent Alerts',
-            trailing: LinkText(
-              'View All',
-              onTap: () => context.go('/audit-logs'),
-            ),
-          ),
-          const SizedBox(height: 6),
-        ],
-        middle: ListView(
-          shrinkWrap: true,
-          physics: const ClampingScrollPhysics(),
-          padding: EdgeInsets.zero,
-          children: [
-            for (final a in DashboardSample.alerts)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 9),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+          const SizedBox(height: 10),
+          if (open.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 24),
+              child: Center(
+                child: Column(
                   children: [
-                    Builder(
-                      builder: (_) {
-                        final st = _levelStyle(a.level);
-                        return Container(
-                          width: 32,
-                          height: 32,
-                          decoration: BoxDecoration(
-                            color: st.$3,
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Icon(st.$1, color: st.$2, size: 17),
-                        );
-                      },
+                    Icon(
+                      Icons.task_alt_rounded,
+                      color: AppColors.success,
+                      size: 32,
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            a.title,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            a.detail,
-                            style: const TextStyle(
-                              fontSize: 10.5,
-                              color: AppColors.textSecondary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 6),
+                    SizedBox(height: 8),
                     Text(
-                      a.time,
-                      style: const TextStyle(
-                        fontSize: 10.5,
-                        color: AppColors.textMuted,
+                      'All clear',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ],
                 ),
               ),
-          ],
-        ),
+            ),
+          for (final i in open)
+            InkWell(
+              onTap: () => context.go(i.$4),
+              borderRadius: BorderRadius.circular(8),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Row(
+                  children: [
+                    TintIcon(i.$3, i.$5, size: 32),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(i.$2, style: const TextStyle(fontSize: 12.5)),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: i.$5.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Text(
+                        groupDigits(n(a[i.$1])),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: i.$5,
+                        ),
+                      ),
+                    ),
+                    const Icon(
+                      Icons.chevron_right_rounded,
+                      size: 18,
+                      color: AppColors.textMuted,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
       ),
+    );
+  }
+}
+
+class _Countries extends StatefulWidget {
+  const _Countries({required this.d});
+  final Json d;
+
+  @override
+  State<_Countries> createState() => _CountriesState();
+}
+
+class _CountriesState extends State<_Countries> {
+  String _q = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = asList(widget.d['countries'])
+        .where(
+          (c) =>
+              _q.isEmpty ||
+              str(c['name']).toLowerCase().contains(_q.toLowerCase()),
+        )
+        .toList();
+    const cols = [
+      Col('Country', 28),
+      Col('Users', 14, align: TextAlign.right),
+      Col('Active', 14, align: TextAlign.right),
+      Col('Inactive', 14, align: TextAlign.right),
+      Col('Restricted', 14, align: TextAlign.right),
+      Col('New (30d)', 16, align: TextAlign.right),
+    ];
+    return AppCard(
+      padding: 18,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: CardHeader(
+                  title: 'Users by Country',
+                  subtitle: 'Matched from phone numbers',
+                ),
+              ),
+              SearchBox(
+                hint: 'Search country',
+                width: 200,
+                onChanged: (q) => setState(() => _q = q.trim()),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          const TableHead(cols: cols),
+          for (final c in rows)
+            TableLine(
+              cols: cols,
+              cells: [
+                TwoLine(str(c['name']), str(c['dial'], '')),
+                Text(
+                  groupDigits(n(c['users'])),
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Text(
+                  groupDigits(n(c['active'])),
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    color: AppColors.success,
+                  ),
+                ),
+                Text(
+                  groupDigits(n(c['inactive'])),
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(fontSize: 12.5),
+                ),
+                Text(
+                  groupDigits(n(c['restricted'])),
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: n(c['restricted']) > 0 ? AppColors.warning : null,
+                  ),
+                ),
+                Text(
+                  groupDigits(n(c['new_30d'])),
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(fontSize: 12.5),
+                ),
+              ],
+            ),
+          if (rows.isEmpty)
+            const EmptyState(
+              'No country matches.',
+              icon: Icons.public_off_rounded,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Alerts extends StatelessWidget {
+  const _Alerts({required this.d});
+  final Json d;
+
+  @override
+  Widget build(BuildContext context) {
+    if (d['alerts'] == null) {
+      return const HelpCard(
+        'Security alerts are shown to roles that can view the audit log.',
+      );
+    }
+    final a = asList(d['alerts']);
+    return ActivityCard(
+      title: 'Recent Alerts',
+      viewAll: false,
+      items: [
+        for (final x in a)
+          Act(
+            x['status'] == 'failed'
+                ? Icons.error_outline_rounded
+                : Icons.shield_outlined,
+            x['status'] == 'failed' ? AppColors.danger : AppColors.warning,
+            str(x['action']),
+            ago(ts(x['at'])),
+            sub: '${str(x['admin'], 'System')} · ${str(x['description'], '')}',
+          ),
+      ],
     );
   }
 }

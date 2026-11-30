@@ -25,7 +25,13 @@ class WalletsPage extends StatefulWidget {
   State<WalletsPage> createState() => _WalletsPageState();
 }
 
-const _tabs = ['All', 'Restricted', 'KYC pending', 'PIN locked', 'Negative local'];
+const _tabs = [
+  'All',
+  'Restricted',
+  'KYC pending',
+  'PIN locked',
+  'Negative local',
+];
 
 class _WalletsPageState extends State<WalletsPage> {
   int _tab = 0;
@@ -68,7 +74,9 @@ class _WalletsPageState extends State<WalletsPage> {
     final q = _q.toLowerCase();
     return asList(_d['rows']).where((w) {
       final ok = switch (_tab) {
-        1 => (w['blocks'] as List? ?? []).isNotEmpty || w['account_status'] != 'active',
+        1 =>
+          (w['blocks'] as List? ?? []).isNotEmpty ||
+              w['account_status'] != 'active',
         2 => w['kyc'] == 'pending',
         3 => w['pin_blocked'] == true,
         4 => n(w['local_balance']) < 0,
@@ -76,8 +84,14 @@ class _WalletsPageState extends State<WalletsPage> {
       };
       if (!ok) return false;
       if (q.isEmpty) return true;
-      return [w['name'], w['email'], w['phone'], w['sfz_no'], w['account_no'], w['user_id']]
-          .any((v) => '${v ?? ''}'.toLowerCase().contains(q));
+      return [
+        w['name'],
+        w['email'],
+        w['phone'],
+        w['sfz_no'],
+        w['account_no'],
+        w['user_id'],
+      ].any((v) => '${v ?? ''}'.toLowerCase().contains(q));
     }).toList();
   }
 
@@ -93,13 +107,17 @@ class _WalletsPageState extends State<WalletsPage> {
       message:
           '${cap(str(a['direction']))} of ${sfz(n(a['amount']))} for ${str(a['user_name'])}. '
           'Requested by ${str(a['requested_name'])}: "${str(a['reason'])}".',
-      confirm: approve ? 'Approve and apply' : (mine ? 'Cancel request' : 'Reject'),
+      confirm: approve
+          ? 'Approve and apply'
+          : (mine ? 'Cancel request' : 'Reject'),
       danger: !approve,
     );
     if (r == null || !mounted) return;
     try {
       await MoneyRepo.instance.adjustDecide('${a['id']}', approve, r);
-      if (mounted) toast(context, approve ? 'Adjustment applied' : 'Request closed');
+      if (mounted) {
+        toast(context, approve ? 'Adjustment applied' : 'Request closed');
+      }
       _load();
     } catch (e) {
       if (mounted) toast(context, friendlyError(e));
@@ -111,7 +129,8 @@ class _WalletsPageState extends State<WalletsPage> {
     showSidePanel<void>(
       context,
       title: str(w['name']),
-      subtitle: '${str(w['sfz_no'])} · ${str(w['country'], str(w['country_code']))}',
+      subtitle:
+          '${str(w['sfz_no'])} · ${str(w['country'], str(w['country_code']))}',
       body: (ctx) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -122,7 +141,10 @@ class _WalletsPageState extends State<WalletsPage> {
           ),
           Text(
             'Local figure ${amt(n(w['local_balance']), str(w['currency'], ''))}',
-            style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+            style: const TextStyle(
+              fontSize: 12,
+              color: AppColors.textSecondary,
+            ),
           ),
           const PanelSection('Wallet'),
           InfoLine('SFZ account no.', str(w['sfz_no'])),
@@ -130,7 +152,12 @@ class _WalletsPageState extends State<WalletsPage> {
           InfoLine('Wallet email', str(w['email'])),
           InfoLine('Wallet phone', str(w['phone'])),
           InfoLine('KYC', cap(str(w['kyc']).replaceAll('_', ' '))),
-          InfoLine('PIN', w['pin_set'] == true ? (w['pin_blocked'] == true ? 'Locked' : 'Set') : 'Not set'),
+          InfoLine(
+            'PIN',
+            w['pin_set'] == true
+                ? (w['pin_blocked'] == true ? 'Locked' : 'Set')
+                : 'Not set',
+          ),
           InfoLine('Opened', fmtDateTime(ts(w['created_at']))),
           InfoLine(
             'Last activity',
@@ -142,7 +169,9 @@ class _WalletsPageState extends State<WalletsPage> {
           InfoLine('Account', cap(str(w['account_status']))),
           InfoLine(
             'Blocked wallet actions',
-            blocks.isEmpty ? 'None' : blocks.map((b) => walletBlockLabels[b] ?? b).join(', '),
+            blocks.isEmpty
+                ? 'None'
+                : blocks.map((b) => walletBlockLabels[b] ?? b).join(', '),
           ),
         ],
       ),
@@ -184,7 +213,9 @@ class _WalletsPageState extends State<WalletsPage> {
   Widget build(BuildContext context) {
     final s = asJson(_d['stats']);
     String v(String k) => _d.isEmpty ? '—' : groupDigits(n(s[k]));
-    final pending = asList(_d['adjustments']).where((a) => a['status'] == 'pending').length;
+    final pending = asList(_d['adjustments'])
+        .where((a) => a['status'] == 'pending')
+        .length;
     return PageBody(
       children: [
         TileGrid(
@@ -249,7 +280,11 @@ class _WalletsPageState extends State<WalletsPage> {
         _page = 1;
       }),
       toolbar: [
-        OutlineButtonBox(label: 'Refresh', icon: Icons.refresh_rounded, onTap: _load),
+        OutlineButtonBox(
+          label: 'Refresh',
+          icon: Icons.refresh_rounded,
+          onTap: _load,
+        ),
       ],
       filters: [
         SearchBox(
@@ -282,18 +317,26 @@ class _WalletsPageState extends State<WalletsPage> {
                 Expanded(child: TwoLine(str(w['name']), str(w['email'], ''))),
               ],
             ),
-            Text(str(w['sfz_no']), style: const TextStyle(fontSize: 12, fontFamily: 'monospace')),
+            Text(
+              str(w['sfz_no']),
+              style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
+            ),
             Text(
               sfz(n(w['sfz_balance'])),
               textAlign: TextAlign.right,
-              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+              ),
             ),
             Text(
               amt(n(w['local_balance']), str(w['currency'], '')),
               textAlign: TextAlign.right,
               style: TextStyle(
                 fontSize: 12,
-                color: n(w['local_balance']) < 0 ? AppColors.danger : AppColors.textSecondary,
+                color: n(w['local_balance']) < 0
+                    ? AppColors.danger
+                    : AppColors.textSecondary,
               ),
             ),
             DotChip(
@@ -303,10 +346,15 @@ class _WalletsPageState extends State<WalletsPage> {
             (w['blocks'] as List? ?? []).isNotEmpty
                 ? const StatusChip('Restricted', kind: ChipKind.warning)
                 : w['account_status'] != 'active'
-                ? StatusChip(cap(str(w['account_status'])), kind: ChipKind.danger)
+                ? StatusChip(
+                    cap(str(w['account_status'])),
+                    kind: ChipKind.danger,
+                  )
                 : const StatusChip('Open', kind: ChipKind.success),
             Text(
-              w['last_txn_at'] == null ? 'No activity' : ago(ts(w['last_txn_at'])),
+              w['last_txn_at'] == null
+                  ? 'No activity'
+                  : ago(ts(w['last_txn_at'])),
               style: const TextStyle(fontSize: 12),
             ),
           ],
@@ -314,7 +362,8 @@ class _WalletsPageState extends State<WalletsPage> {
       narrowRow: (i) => NarrowRow(
         leading: Avatar(name: str(rows[i]['name'], '?'), size: 34),
         title: str(rows[i]['name']),
-        subtitle: '${str(rows[i]['sfz_no'])} · ${sfz(n(rows[i]['sfz_balance']))}',
+        subtitle:
+            '${str(rows[i]['sfz_no'])} · ${sfz(n(rows[i]['sfz_balance']))}',
         trailing: DotChip(
           cap(str(rows[i]['kyc']).replaceAll('_', ' ')),
           kind: kycKind(cap(str(rows[i]['kyc']))),
@@ -335,7 +384,9 @@ class _WalletsPageState extends State<WalletsPage> {
     final rows = asList(_d['rows']);
     final total = rows.fold<double>(0, (a, w) => a + n(w['sfz_balance']));
     final top = rows.take(5).toList();
-    final rest = rows.skip(5).fold<double>(0, (a, w) => a + n(w['sfz_balance']));
+    final rest = rows
+        .skip(5)
+        .fold<double>(0, (a, w) => a + n(w['sfz_balance']));
     const colors = [
       AppColors.brand,
       AppColors.success,
@@ -362,12 +413,25 @@ class _WalletsPageState extends State<WalletsPage> {
         BarsCard(
           title: 'KYC Status',
           items: [
-            ('Verified', n(s['kyc_verified']) / count, groupDigits(n(s['kyc_verified'])), AppColors.success),
-            ('Pending', n(s['kyc_pending']) / count, groupDigits(n(s['kyc_pending'])), AppColors.warning),
+            (
+              'Verified',
+              n(s['kyc_verified']) / count,
+              groupDigits(n(s['kyc_verified'])),
+              AppColors.success,
+            ),
+            (
+              'Pending',
+              n(s['kyc_pending']) / count,
+              groupDigits(n(s['kyc_pending'])),
+              AppColors.warning,
+            ),
             (
               'Not verified',
-              (n(s['count']) - n(s['kyc_verified']) - n(s['kyc_pending'])) / count,
-              groupDigits(n(s['count']) - n(s['kyc_verified']) - n(s['kyc_pending'])),
+              (n(s['count']) - n(s['kyc_verified']) - n(s['kyc_pending'])) /
+                  count,
+              groupDigits(
+                n(s['count']) - n(s['kyc_verified']) - n(s['kyc_pending']),
+              ),
               AppColors.grey,
             ),
           ],
@@ -384,14 +448,19 @@ class _WalletsPageState extends State<WalletsPage> {
     const tabs = ['Waiting', 'Approved', 'Rejected / cancelled'];
     final me = AdminSession.instance.userId;
     final canApprove = AdminSession.instance.can('wallets.adjust.approve');
-    final rows = asList(_d['adjustments']).where((a) => switch (_adjTab) {
-      0 => a['status'] == 'pending',
-      1 => a['status'] == 'approved',
-      _ => a['status'] == 'rejected' || a['status'] == 'cancelled',
-    }).toList();
+    final rows = asList(_d['adjustments'])
+        .where(
+          (a) => switch (_adjTab) {
+            0 => a['status'] == 'pending',
+            1 => a['status'] == 'approved',
+            _ => a['status'] == 'rejected' || a['status'] == 'cancelled',
+          },
+        )
+        .toList();
     return TableCard(
       title: 'Adjustment Requests',
-      subtitle: 'Credits and debits wait here until a second admin approves them.',
+      subtitle:
+          'Credits and debits wait here until a second admin approves them.',
       tabs: tabs,
       tab: _adjTab,
       onTab: (i) => setState(() => _adjTab = i),
@@ -414,7 +483,9 @@ class _WalletsPageState extends State<WalletsPage> {
               style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w700,
-                color: a['direction'] == 'credit' ? AppColors.success : AppColors.danger,
+                color: a['direction'] == 'credit'
+                    ? AppColors.success
+                    : AppColors.danger,
               ),
             ),
             TwoLine(
@@ -422,7 +493,11 @@ class _WalletsPageState extends State<WalletsPage> {
               a['related_ref'] == null ? '' : 'Ref ${a['related_ref']}',
               bold: false,
             ),
-            TwoLine(str(a['requested_name']), fmtDateTime(ts(a['requested_at'])), bold: false),
+            TwoLine(
+              str(a['requested_name']),
+              fmtDateTime(ts(a['requested_at'])),
+              bold: false,
+            ),
             a['status'] == 'pending'
                 ? const StatusChip('Waiting', kind: ChipKind.warning)
                 : TwoLine(
@@ -433,9 +508,7 @@ class _WalletsPageState extends State<WalletsPage> {
             if (a['status'] != 'pending')
               const SizedBox()
             else if (a['requested_by'] == me)
-              Center(
-                child: LinkText('Cancel', onTap: () => _decide(a, false)),
-              )
+              Center(child: LinkText('Cancel', onTap: () => _decide(a, false)))
             else if (canApprove)
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
@@ -464,7 +537,9 @@ class _WalletsPageState extends State<WalletsPage> {
       narrowRow: (i) => NarrowRow(
         leading: TintIcon(
           Icons.tune_rounded,
-          rows[i]['direction'] == 'credit' ? AppColors.success : AppColors.danger,
+          rows[i]['direction'] == 'credit'
+              ? AppColors.success
+              : AppColors.danger,
         ),
         title: '${str(rows[i]['user_name'])} · ${sfz(n(rows[i]['amount']))}',
         subtitle: str(rows[i]['reason']),

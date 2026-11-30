@@ -22,7 +22,12 @@ class AirtimePage extends StatefulWidget {
   State<AirtimePage> createState() => _AirtimePageState();
 }
 
-const _ranges = {'Last 7 days': 7, 'Last 30 days': 30, 'Last 90 days': 90, 'All time': 0};
+const _ranges = {
+  'Last 7 days': 7,
+  'Last 30 days': 30,
+  'Last 90 days': 90,
+  'All time': 0,
+};
 
 class _AirtimePageState extends State<AirtimePage> {
   List<Json> _all = [];
@@ -46,7 +51,9 @@ class _AirtimePageState extends State<AirtimePage> {
       final r = await MoneyRepo.instance.txns();
       if (mounted) {
         setState(() {
-          _all = r.where((t) => t['type'] == 'airtime' || t['type'] == 'data').toList();
+          _all = r
+              .where((t) => t['type'] == 'airtime' || t['type'] == 'data')
+              .toList();
           _loading = false;
         });
       }
@@ -64,10 +71,13 @@ class _AirtimePageState extends State<AirtimePage> {
     final d = _ranges[_range] ?? 30;
     if (d == 0) return _all;
     final since = DateTime.now().subtract(Duration(days: d));
-    return _all.where((t) => ts(t['created_at'])?.isAfter(since) ?? false).toList();
+    return _all
+        .where((t) => ts(t['created_at'])?.isAfter(since) ?? false)
+        .toList();
   }
 
-  String _network(Json t) => str(asJson(t['metadata'])['operatorName'], 'Unknown network');
+  String _network(Json t) =>
+      str(asJson(t['metadata'])['operatorName'], 'Unknown network');
 
   double _schatz(Json t) {
     final m = asJson(t['metadata']);
@@ -118,7 +128,9 @@ class _AirtimePageState extends State<AirtimePage> {
             StatCard(
               label: 'Successful Orders',
               value: _loading ? '—' : groupDigits(ok),
-              change: rows.isEmpty ? '—' : '${(ok / rows.length * 100).toStringAsFixed(1)}% success',
+              change: rows.isEmpty
+                  ? '—'
+                  : '${(ok / rows.length * 100).toStringAsFixed(1)}% success',
               icon: Icons.verified_rounded,
               color: AppColors.info,
               background: AppColors.infoSoft,
@@ -152,8 +164,13 @@ class _AirtimePageState extends State<AirtimePage> {
       if (!ok) return false;
       if (q.isEmpty) return true;
       final m = asJson(t['metadata']);
-      return [t['reference'], t['user_name'], t['provider_reference'], m['recipientPhone'], m['operatorName']]
-          .any((v) => '${v ?? ''}'.toLowerCase().contains(q));
+      return [
+        t['reference'],
+        t['user_name'],
+        t['provider_reference'],
+        m['recipientPhone'],
+        m['operatorName'],
+      ].any((v) => '${v ?? ''}'.toLowerCase().contains(q));
     }).toList();
     final last = (all.length / _perPage).ceil().clamp(1, 1 << 20);
     final page = _page.clamp(1, last);
@@ -166,7 +183,11 @@ class _AirtimePageState extends State<AirtimePage> {
         _page = 1;
       }),
       toolbar: [
-        OutlineButtonBox(label: 'Refresh', icon: Icons.refresh_rounded, onTap: _load),
+        OutlineButtonBox(
+          label: 'Refresh',
+          icon: Icons.refresh_rounded,
+          onTap: _load,
+        ),
       ],
       filters: [
         SearchBox(
@@ -202,7 +223,11 @@ class _AirtimePageState extends State<AirtimePage> {
       rows: [
         for (final t in rows)
           [
-            TwoLine(shortRef('${t['reference']}'), fmtDateTime(ts(t['created_at'])), bold: false),
+            TwoLine(
+              shortRef('${t['reference']}'),
+              fmtDateTime(ts(t['created_at'])),
+              bold: false,
+            ),
             TintTag(
               t['type'] == 'data' ? 'Data' : 'Airtime',
               t['type'] == 'data' ? AppColors.brand : AppColors.success,
@@ -213,33 +238,50 @@ class _AirtimePageState extends State<AirtimePage> {
               style: const TextStyle(fontSize: 12),
             ),
             Text(
-              amt(n(t['amount']), '${t['currency']}'),
+              txnAmt(t),
               textAlign: TextAlign.right,
-              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+              ),
             ),
             Text(
               _schatz(t) == 0 ? '—' : sfz(_schatz(t)),
               textAlign: TextAlign.right,
               style: const TextStyle(fontSize: 12),
             ),
-            StatusChip(cap('${t['status']}'), kind: statusChip('${t['status']}')),
+            StatusChip(
+              cap('${t['status']}'),
+              kind: statusChip('${t['status']}'),
+            ),
             Row(
               children: [
                 Avatar(name: str(t['user_name'], '?'), size: 24),
                 const SizedBox(width: 6),
-                Expanded(child: Text(str(t['user_name']), style: const TextStyle(fontSize: 12))),
+                Expanded(
+                  child: Text(
+                    str(t['user_name']),
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ),
               ],
             ),
           ],
       ],
       narrowRow: (i) => NarrowRow(
         leading: TintIcon(
-          rows[i]['type'] == 'data' ? Icons.wifi_rounded : Icons.phone_android_rounded,
+          rows[i]['type'] == 'data'
+              ? Icons.wifi_rounded
+              : Icons.phone_android_rounded,
           rows[i]['type'] == 'data' ? AppColors.brand : AppColors.success,
         ),
-        title: '${_network(rows[i])} · ${amt(n(rows[i]['amount']), '${rows[i]['currency']}')}',
-        subtitle: '${str(asJson(rows[i]['metadata'])['recipientPhone'])} · ${str(rows[i]['user_name'])}',
-        trailing: StatusChip(cap('${rows[i]['status']}'), kind: statusChip('${rows[i]['status']}')),
+        title: '${_network(rows[i])} · ${txnAmt(rows[i])}',
+        subtitle:
+            '${str(asJson(rows[i]['metadata'])['recipientPhone'])} · ${str(rows[i]['user_name'])}',
+        trailing: StatusChip(
+          cap('${rows[i]['status']}'),
+          kind: statusChip('${rows[i]['status']}'),
+        ),
       ),
       empty: _loading ? 'Loading…' : (_error ?? 'No orders here.'),
       pageInfo: all.isEmpty
@@ -257,9 +299,16 @@ class _AirtimePageState extends State<AirtimePage> {
     for (final t in rows) {
       nets[_network(t)] = (nets[_network(t)] ?? 0) + 1;
     }
-    final sorted = nets.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+    final sorted = nets.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
     final fails = rows.where((t) => t['status'] == 'failed').take(5).toList();
-    const colors = [AppColors.warning, AppColors.danger, AppColors.success, AppColors.info, AppColors.brand];
+    const colors = [
+      AppColors.warning,
+      AppColors.danger,
+      AppColors.success,
+      AppColors.info,
+      AppColors.brand,
+    ];
     return SideStack(
       children: [
         DonutCard(
@@ -267,7 +316,8 @@ class _AirtimePageState extends State<AirtimePage> {
           centerTop: groupDigits(rows.length),
           centerBottom: 'orders',
           items: [
-            for (final (i, e) in sorted.take(5).indexed) (e.key, e.value, colors[i % colors.length]),
+            for (final (i, e) in sorted.take(5).indexed)
+              (e.key, e.value, colors[i % colors.length]),
           ],
         ),
         const SizedBox(height: 18),
@@ -279,9 +329,12 @@ class _AirtimePageState extends State<AirtimePage> {
               Act(
                 Icons.error_outline_rounded,
                 AppColors.danger,
-                '${_network(t)} · ${amt(n(t['amount']), '${t['currency']}')}',
+                '${_network(t)} · ${txnAmt(t)}',
                 ago(ts(t['created_at'])),
-                sub: str(asJson(t['metadata'])['failureMessage'], str(t['user_name'])),
+                sub: str(
+                  asJson(t['metadata'])['failureMessage'],
+                  str(t['user_name']),
+                ),
               ),
           ],
         ),

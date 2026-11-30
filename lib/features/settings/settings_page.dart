@@ -1,19 +1,24 @@
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/config.dart';
+import '../../core/session.dart';
+import '../../data/live/admin_repo.dart' show friendlyError;
+import '../../data/live/fmt.dart';
+import '../../data/live/ops_repo.dart';
+import '../../data/live/users_repo.dart' show Json, asJson, asList;
 import '../../theme/app_colors.dart';
-import '../../widgets/avatar.dart';
-import '../../widgets/charts.dart';
+import '../../widgets/charts.dart' show groupDigits;
 import '../../widgets/kit.dart';
-import '../../widgets/table.dart';
+import '../../widgets/live_kit.dart';
 import '../../widgets/page_body.dart';
+import '../../widgets/table.dart';
 import '../../widgets/ui.dart';
 import '../users/user_widgets.dart' show toast;
+import 'approvals.dart';
 
-/// System Settings (approved design) with the Super Admin protections:
-/// dual-approval requests, data retention schedule and legal holds, plus
-/// security, payments & limits, KYC, countries, integrations, messaging,
-/// maintenance and system health (Technical role).
+/// System Settings (live). Ordinary settings need a reason; critical ones
+/// (bank account, retention) need two Super Admins. Everything is audited.
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
 
@@ -26,31 +31,59 @@ const _tabs = [
   ('security', 'Security', Icons.shield_outlined),
   ('approvals', 'Super Admin Approvals', Icons.how_to_reg_outlined),
   ('retention', 'Retention & Legal Hold', Icons.gavel_rounded),
-  ('payments', 'Payments & Limits', Icons.payments_outlined),
-  ('kyc', 'KYC', Icons.verified_user_outlined),
+  ('payments', 'Payments', Icons.payments_outlined),
   ('countries', 'Countries', Icons.public_rounded),
-  ('messaging', 'Email & SMS', Icons.mail_outline_rounded),
-  ('integrations', 'Integrations', Icons.extension_outlined),
   ('health', 'System Health', Icons.monitor_heart_outlined),
-  ('maintenance', 'Maintenance', Icons.handyman_outlined),
 ];
+
+String _bytes(num b) => b < 1024 * 1024
+    ? '${(b / 1024).toStringAsFixed(0)} KB'
+    : b < 1024 * 1024 * 1024
+    ? '${(b / 1024 / 1024).toStringAsFixed(1)} MB'
+    : '${(b / 1024 / 1024 / 1024).toStringAsFixed(2)} GB';
 
 class _SettingsPageState extends State<SettingsPage> {
   int _tab = 0;
-  bool _readQuery = false;
+  String? _tabQuery;
+  bool _loaded = false;
+  Json _s = {};
+  String? _error;
+  int _reload = 0;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_readQuery) return;
-    _readQuery = true;
+    // Follow ?tab= links, also when Settings is already open.
     final want = GoRouterState.of(context).uri.queryParameters['tab'];
-    final i = _tabs.indexWhere((t) => t.$1 == want);
-    if (i >= 0) _tab = i;
+    if (want != _tabQuery) {
+      _tabQuery = want;
+      final i = _tabs.indexWhere((t) => t.$1 == want);
+      if (i >= 0) _tab = i;
+    }
+    if (!_loaded) {
+      _loaded = true;
+      _load();
+    }
+  }
+
+  Future<void> _load() async {
+    try {
+      final s = await OpsRepo.instance.settings();
+      if (mounted) {
+        setState(() {
+          _s = s;
+          _error = null;
+          _reload++;
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = friendlyError(e));
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final key = _tabs[_tab].$1;
     return PageBody(
       children: [
         SingleChildScrollView(
@@ -104,131 +137,18 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
         const Divider(height: 1, color: AppColors.border),
         const SizedBox(height: 18),
-        MainSideLayout(
-          main: switch (_tabs[_tab].$1) {
-            'security' => const _Security(),
-            'approvals' => const _Approvals(),
+        if (_error != null)
+          AppCard(child: EmptyState(_error!, icon: Icons.lock_outline_rounded))
+        else
+          switch (key) {
+            'security' => _Security(s: _s),
+            'approvals' => ApprovalsTable(reloadKey: _reload),
             'retention' => const _Retention(),
-            'payments' => const _Payments(),
-            'kyc' => const _Kyc(),
-            'countries' => const _Countries(),
-            'messaging' => const _Messaging(),
-            'integrations' => const _Integrations(),
+            'payments' => _Payments(s: _s, onChanged: _load),
+            'countries' => _Countries(s: _s, onChanged: _load),
             'health' => const _Health(),
-            'maintenance' => const _Maintenance(),
-            _ => const _General(),
+            _ => _General(s: _s, onChanged: _load),
           },
-          side: const _Side(),
-        ),
-      ],
-    );
-  }
-}
-
-/// White card with a title, "Save Changes" button and settings rows.
-class _Panel extends StatelessWidget {
-  const _Panel({
-    required this.title,
-    required this.subtitle,
-    required this.children,
-    this.critical = false,
-  });
-
-  final String title;
-  final String subtitle;
-  final List<Widget> children;
-
-  /// Saving needs a second Super Admin.
-  final bool critical;
-
-  @override
-  Widget build(BuildContext context) {
-    return AppCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          CardHeader(
-            title: title,
-            subtitle: subtitle,
-            trailing: PrimaryButton(
-              label: critical ? 'Request change' : 'Save Changes',
-              onTap: () async {
-                if (critical) {
-                  final ok = await askSecurity(
-                    context,
-                    title: 'Critical setting',
-                    message:
-                        'This change needs approval from a second '
-                        'Super Admin before it takes effect.',
-                    confirm: 'Create request',
-                  );
-                  if (ok && context.mounted) {
-                    toast(context, 'Sent for second approval');
-                  }
-                } else {
-                  toast(context, 'Settings saved');
-                }
-              },
-            ),
-          ),
-          if (critical) ...[
-            const SizedBox(height: 10),
-            const SampleNote(
-              'Critical settings: changes need your password, authenticator '
-              'code and approval from a second Super Admin.',
-            ),
-          ],
-          const SizedBox(height: 6),
-          ...children,
-        ],
-      ),
-    );
-  }
-}
-
-Widget _input(String value) => TextFormField(
-  initialValue: value,
-  style: const TextStyle(fontSize: 13),
-  decoration: fieldDecoration(''),
-);
-
-Widget _drop(String value, List<String> options) =>
-    DropField(value: value, options: options, onChanged: (_) {});
-
-class _Toggle extends StatefulWidget {
-  const _Toggle(this.initial, {this.note});
-
-  final bool initial;
-  final String? note;
-
-  @override
-  State<_Toggle> createState() => _ToggleState();
-}
-
-class _ToggleState extends State<_Toggle> {
-  late bool _on = widget.initial;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        BrandSwitch(value: _on, onChanged: (v) => setState(() => _on = v)),
-        if (widget.note != null) ...[
-          const SizedBox(width: 10),
-          Expanded(
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              decoration: BoxDecoration(
-                color: AppColors.dangerSoft,
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: Text(
-                widget.note!,
-                style: const TextStyle(fontSize: 11.5, color: AppColors.danger),
-              ),
-            ),
-          ),
-        ],
       ],
     );
   }
@@ -237,117 +157,113 @@ class _ToggleState extends State<_Toggle> {
 // ── General ─────────────────────────────────────────────────────────────────
 
 class _General extends StatelessWidget {
-  const _General();
+  const _General({required this.s, required this.onChanged});
+  final Json s;
+  final VoidCallback onChanged;
+
+  Future<void> _edit(BuildContext context, Json x) async {
+    final c = TextEditingController(text: '${x['value']}');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(str(x['label'])),
+        content: SizedBox(
+          width: 380,
+          child: TextField(
+            controller: c,
+            autofocus: true,
+            decoration: fieldDecoration(''),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Next'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+    final r = await askReason(
+      context,
+      title: 'Change ${str(x['label'])}',
+      confirm: 'Save',
+    );
+    if (r == null) return;
+    final raw = c.text.trim();
+    final Object value = x['value'] is num ? (num.tryParse(raw) ?? raw) : raw;
+    try {
+      await OpsRepo.instance.settingSave('${x['key']}', value, r);
+      if (context.mounted) toast(context, 'Saved');
+      onChanged();
+    } catch (e) {
+      if (context.mounted) toast(context, friendlyError(e));
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    return _Panel(
-      title: 'General Settings',
-      subtitle: 'Configure general system settings and preferences',
-      children: [
-        SettingRow(
-          icon: Icons.public_rounded,
-          color: AppColors.success,
-          title: 'Site Name',
-          description: 'The name of your platform displayed to users.',
-          control: _input('SchatzApp'),
-        ),
-        SettingRow(
-          icon: Icons.sell_outlined,
-          color: AppColors.brand,
-          title: 'Site Tagline',
-          description: 'Short description of your platform.',
-          control: _input('Chat. Pay. Gift. All in one.'),
-        ),
-        SettingRow(
-          icon: Icons.image_outlined,
-          color: AppColors.warning,
-          title: 'Logo',
-          description: 'Upload your platform logo.',
-          control: Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
-                decoration: BoxDecoration(
-                  border: Border.all(color: AppColors.border),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Image.asset(
-                  'assets/images/logo_white.png',
-                  height: 26,
-                  color: AppColors.brand,
+    final rows = asList(s['settings'])
+        .where((x) => x['grp'] == 'general')
+        .toList();
+    final can = AdminSession.instance.can('settings.manage');
+    return MainSideLayout(
+      main: AppCard(
+        padding: 18,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const CardHeader(
+              title: 'General Settings',
+              subtitle: 'Saved on the server; every change is audited',
+            ),
+            const SizedBox(height: 10),
+            for (final x in rows)
+              _Row(
+                title: str(x['label']),
+                subtitle: x['updated_name'] == null
+                    ? 'Default'
+                    : 'Changed by ${x['updated_name']} · ${ago(ts(x['updated_at']))}',
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      '${x['value']}',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    if (can) ...[
+                      const SizedBox(width: 10),
+                      SquareIconButton(
+                        icon: Icons.edit_outlined,
+                        tooltip: 'Change',
+                        onTap: () => _edit(context, x),
+                      ),
+                    ],
+                  ],
                 ),
               ),
-              const Spacer(),
-              const OutlineButtonBox(label: 'Change Logo'),
-            ],
+            if (rows.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(20),
+                child: Center(child: CircularProgressIndicator()),
+              ),
+          ],
+        ),
+      ),
+      side: const SideStack(
+        children: [
+          HelpCard(
+            'Panel preferences. Rules that protect money and accounts are enforced by the server and appear under Security, Payments and Retention.',
           ),
-        ),
-        SettingRow(
-          icon: Icons.schedule_rounded,
-          color: AppColors.success,
-          title: 'Default Timezone',
-          description: 'Set the default timezone for the system.',
-          control: _drop('(UTC+01:00) West Africa Time (Lagos)', const [
-            '(UTC+01:00) West Africa Time (Lagos)',
-            '(UTC+00:00) London',
-            '(UTC+01:00) Berlin',
-          ]),
-        ),
-        SettingRow(
-          icon: Icons.calendar_today_outlined,
-          color: AppColors.brand,
-          title: 'Date Format',
-          description: 'Set the default date format.',
-          control: _drop('Nov 27, 2026 (MMM DD, YYYY)', const [
-            'Nov 27, 2026 (MMM DD, YYYY)',
-            '27/11/2026 (DD/MM/YYYY)',
-          ]),
-        ),
-        SettingRow(
-          icon: Icons.access_time_rounded,
-          color: AppColors.warning,
-          title: 'Time Format',
-          description: 'Set the default time format.',
-          control: _drop('12 Hour (hh:mm A)', const [
-            '12 Hour (hh:mm A)',
-            '24 Hour (HH:mm)',
-          ]),
-        ),
-        SettingRow(
-          icon: Icons.translate_rounded,
-          color: AppColors.info,
-          title: 'System Language',
-          description: 'Set the default language for the system.',
-          control: _drop('English', const ['English', 'German', 'French']),
-        ),
-        SettingRow(
-          icon: Icons.format_list_numbered_rounded,
-          color: AppColors.teal,
-          title: 'Items Per Page',
-          description: 'Number of items to display per page in lists.',
-          control: _drop('20', const ['10', '20', '50', '100']),
-        ),
-        const SettingRow(
-          icon: Icons.handyman_outlined,
-          color: AppColors.danger,
-          title: 'Enable Maintenance Mode',
-          description: 'Put the system in maintenance mode.',
-          control: _Toggle(
-            false,
-            note: 'When enabled, only administrators can access the system.',
-          ),
-          last: true,
-        ),
-        const SizedBox(height: 8),
-        const Text(
-          'Last updated: Nov 27, 2026 10:30 AM by Kesta Wealth',
-          style: TextStyle(fontSize: 11.5, color: AppColors.textSecondary),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -355,1166 +271,1062 @@ class _General extends StatelessWidget {
 // ── Security ────────────────────────────────────────────────────────────────
 
 class _Security extends StatelessWidget {
-  const _Security();
+  const _Security({required this.s});
+  final Json s;
 
   @override
   Widget build(BuildContext context) {
-    return _Panel(
-      title: 'Security',
-      subtitle: 'Admin sign-in, sessions and access rules',
-      critical: true,
-      children: [
-        const SettingRow(
-          icon: Icons.phonelink_lock_outlined,
-          color: AppColors.brand,
-          title: 'Authenticator for all admins',
-          description:
-              'Every admin needs a 6-digit authenticator code at sign-in. '
-              'Always on for Super Admins.',
-          control: _Toggle(true),
-        ),
-        SettingRow(
-          icon: Icons.key_outlined,
-          color: AppColors.info,
-          title: 'Second factor for Super Admins',
-          description:
-              'An independent factor besides the authenticator app, plus '
-              'recovery codes kept offline.',
-          control: _drop('Security key (FIDO2) + backup codes', const [
-            'Security key (FIDO2) + backup codes',
-            'Backup codes only',
-          ]),
-        ),
-        SettingRow(
-          icon: Icons.timer_outlined,
-          color: AppColors.warning,
-          title: 'Session length',
-          description:
-              'Admins stay signed in on their device. Signed out after this '
-              'much inactivity, and asked to sign in again after 7 days.',
-          control: _drop('24 hours idle · 7 days max', const [
-            '24 hours idle · 7 days max',
-          ]),
-        ),
-        SettingRow(
-          icon: Icons.password_rounded,
-          color: AppColors.success,
-          title: 'Password policy',
-          description: 'Minimum length and rotation for admin passwords.',
-          control: _drop('12+ characters, change every 90 days', const [
-            '12+ characters, change every 90 days',
-            '16+ characters, change every 60 days',
-          ]),
-        ),
-        SettingRow(
-          icon: Icons.lock_clock_outlined,
-          color: AppColors.danger,
-          title: 'Lock after failed attempts',
-          description: 'Lock an admin account after repeated failures.',
-          control: _drop('5 attempts, 30 minute lock', const [
-            '3 attempts, 1 hour lock',
-            '5 attempts, 30 minute lock',
-          ]),
-        ),
-        SettingRow(
-          icon: Icons.lan_outlined,
-          color: AppColors.teal,
-          title: 'IP allowlist (optional)',
-          description: 'Only allow admin sign-in from these networks.',
-          control: _input('197.210.45.0/24, 41.88.23.0/24'),
-        ),
-        const SettingRow(
-          icon: Icons.visibility_outlined,
-          color: AppColors.pink,
-          title: 'Log sensitive data access',
-          description:
-              'Record every view of investigation records, retained '
-              'records and company finances.',
-          control: _Toggle(true),
-          last: true,
-        ),
-      ],
-    );
-  }
-}
-
-// ── Super Admin Approvals ───────────────────────────────────────────────────
-
-class _Approvals extends StatelessWidget {
-  const _Approvals();
-
-  Future<void> _review(BuildContext context) async {
-    await showSidePanel<void>(
-      context,
-      title: 'SAR-0007 · Promote to Super Admin',
-      subtitle: 'Requested by Kesta Wealth · expires in 41 hours',
-      body: (ctx) => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const PanelSection('Person being promoted'),
-          Row(
-            children: [
-              Avatar(name: 'Michael Uche', size: 44),
-              const SizedBox(width: 12),
-              const Expanded(
-                child: TwoLine(
-                  'Michael Uche',
-                  'michael@schatzapp.com · Investigation · admin since Mar 2026',
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          const InfoLine('Identity check', 'Verified staff ID SCZ-EMP-0031'),
-          const InfoLine('Authenticator', 'Enrolled Mar 4, 2026'),
-          const InfoLine(
-            'Reason given',
-            'Leads investigations, needs full access',
-          ),
-          const PanelSection('Approvals (2 needed)'),
-          const TimelineEntry(
-            title: 'Approved',
-            by: 'Kesta Wealth (password + code verified)',
-            time: 'Nov 27, 07:59 AM',
-            color: AppColors.success,
-          ),
-          const TimelineEntry(
-            title: 'Waiting for a second Super Admin',
-            by: 'Ada Nwosu',
-            time: 'pending',
-            color: AppColors.warning,
-            last: true,
-          ),
-          const PanelSection('Rules'),
-          for (final r in const [
-            'Two different Super Admin accounts must approve.',
-            'You cannot approve twice or approve your own promotion.',
-            'Each approver enters their password and authenticator code.',
-            'The request expires after 48 hours.',
-            'Every attempt, including failed ones, is logged.',
-          ])
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 3),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Icon(
-                    Icons.check_rounded,
-                    size: 15,
-                    color: AppColors.success,
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(r, style: const TextStyle(fontSize: 12)),
-                  ),
-                ],
-              ),
-            ),
-        ],
-      ),
-      actions: (ctx) => [
-        OutlineButtonBox(
-          label: 'Reject',
-          onTap: () async {
-            final r = await askReason(
-              context,
-              title: 'Reject request',
-              message: 'The request is closed and everyone is notified.',
-              confirm: 'Reject',
-              danger: true,
-            );
-            if (r != null && context.mounted) {
-              toast(context, 'Request rejected');
-            }
-          },
-        ),
-        PrimaryButton(
-          label: 'Approve',
-          icon: Icons.verified_user_outlined,
-          onTap: () async {
-            final ok = await askSecurity(
-              context,
-              title: 'Approve promotion',
-              message:
-                  'You confirm you reviewed Michael Uche\'s identity and '
-                  'approve the promotion.',
-              confirm: 'Approve',
-            );
-            if (ok && context.mounted) {
-              toast(context, 'Approved. Michael Uche is now a Super Admin.');
-            }
-          },
-        ),
-      ],
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    const rows = [
+    final sec = asJson(s['security']);
+    final rules = [
       (
-        'SAR-0007',
-        'Promote Michael Uche to Super Admin',
-        'Kesta Wealth',
-        '1 of 2',
-        'Pending',
-        'in 41h',
+        'Authenticator for every admin',
+        'All admins must set up an authenticator app; every page and action requires it.',
+        true,
       ),
       (
-        'SAR-0006',
-        'Change audit retention from 7 to 5 years',
-        'Ada Nwosu',
-        '0 of 1',
-        'Pending',
-        'in 12h',
+        'Two Super Admins for sensitive changes',
+        'Promotions, Super Admin removal, bank account and retention changes need a second Super Admin.',
+        true,
       ),
       (
-        'SAR-0005',
-        'Remove Super Admin Tunde Bakare',
-        'Ada Nwosu',
-        '2 of 2',
-        'Approved',
-        '—',
+        'Password and code re-checked for approvals',
+        'Super Admin approvals require password and authenticator within the last 10 minutes.',
+        true,
       ),
       (
-        'SAR-0004',
-        'Disable wallet adjustment dual approval',
-        'Kesta Wealth',
-        '0 of 1',
-        'Rejected',
-        '—',
+        'Session length',
+        'Signed out after ${AppConfig.idleTimeout.inHours} hours without activity; sign in again after ${AppConfig.maxSession.inDays} days.',
+        true,
       ),
       (
-        'SAR-0003',
-        'Promote Bola Ade to Super Admin',
-        'Kesta Wealth',
-        '0 of 2',
-        'Expired',
-        '—',
+        'Password policy',
+        'At least 12 characters with upper case, lower case and a number.',
+        true,
+      ),
+      (
+        'Permissions checked by the server',
+        'Every page and action is checked in the database, not only hidden in the panel.',
+        true,
+      ),
+      (
+        'Tamper-resistant audit log',
+        'Hash-chained entries that nobody, including Super Admins, can edit or delete.',
+        true,
+      ),
+      (
+        'Sensitive access logged',
+        'Opening profiles, investigations, KYC documents, finance and the report queue is recorded.',
+        true,
       ),
     ];
-    return TableCard(
-      title: 'Super Admin Approvals',
-      subtitle:
-          'Promotions, removals and critical setting changes waiting for '
-          'other Super Admins',
-      checkbox: false,
-      cols: const [
-        Col('Request', 10),
-        Col('Change', 28),
-        Col('Requested by', 13),
-        Col('Approvals', 9),
-        Col('Status', 10),
-        Col('Expires', 8),
-      ],
-      onRowTap: (i) {
-        if (i == 0) _review(context);
-      },
-      rows: [
-        for (final r in rows)
-          [
-            Text(
-              r.$1,
-              style: const TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: AppColors.brand,
+    return MainSideLayout(
+      main: AppCard(
+        padding: 18,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const CardHeader(
+              title: 'Security',
+              subtitle: 'Rules enforced by the server (not switchable from the panel)',
+            ),
+            const SizedBox(height: 10),
+            for (final r in rules)
+              _Row(
+                title: r.$1,
+                subtitle: r.$2,
+                trailing: const StatusChip('On', kind: ChipKind.success),
               ),
-            ),
-            Text(
-              r.$2,
-              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
-            ),
-            Text(r.$3, style: const TextStyle(fontSize: 12)),
-            Text(r.$4, style: const TextStyle(fontSize: 12)),
-            StatusChip(
-              r.$5,
-              kind: switch (r.$5) {
-                'Pending' => ChipKind.warning,
-                'Approved' => ChipKind.success,
-                'Rejected' => ChipKind.danger,
-                _ => ChipKind.neutral,
-              },
-            ),
-            Text(r.$6, style: const TextStyle(fontSize: 12)),
           ],
-      ],
-      narrowRow: (i) => NarrowRow(
-        leading: const TintIcon(Icons.how_to_reg_outlined, AppColors.brand),
-        title: rows[i].$2,
-        subtitle: '${rows[i].$1} · ${rows[i].$4}',
-        trailing: TintTag(rows[i].$5, AppColors.brand),
+        ),
       ),
-      footerNote:
-          'Super Admin rights are never granted through an ordinary role '
-          'change. Every approval record is immutable.',
+      side: SideStack(
+        children: [
+          AppCard(
+            padding: 16,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const CardHeader(title: 'Admin Accounts'),
+                const SizedBox(height: 8),
+                InfoLine('Active admins', '${sec['admins'] ?? '—'}'),
+                InfoLine('With authenticator', '${sec['admins_mfa'] ?? '—'}'),
+                InfoLine('Super Admins', '${sec['supers'] ?? '—'}'),
+                InfoLine('Sign-ins (7 days)', '${sec['sign_ins_7d'] ?? '—'}'),
+                InfoLine(
+                  'Sensitive views (7 days)',
+                  '${sec['sensitive_views_7d'] ?? '—'}',
+                ),
+                InfoLine(
+                  'Failed actions (7 days)',
+                  '${sec['failed_7d'] ?? '—'}',
+                  valueWidget: Text(
+                    '${sec['failed_7d'] ?? '—'}',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: (sec['failed_7d'] ?? 0) == 0
+                          ? AppColors.success
+                          : AppColors.danger,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: LinkText(
+                    'Open audit log',
+                    onTap: () => context.go('/audit-logs'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
 
-// ── Retention & Legal Hold ──────────────────────────────────────────────────
+// ── Retention & legal hold ──────────────────────────────────────────────────
 
-class _Retention extends StatelessWidget {
+class _Retention extends StatefulWidget {
   const _Retention();
 
-  Future<void> _newHold(BuildContext context) async {
+  @override
+  State<_Retention> createState() => _RetentionState();
+}
+
+class _RetentionState extends State<_Retention> {
+  Json _d = {};
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final d = await OpsRepo.instance.retention();
+      if (mounted) setState(() => _d = d);
+    } catch (e) {
+      if (mounted) setState(() => _error = friendlyError(e));
+    }
+  }
+
+  Future<void> _change(Json p) async {
+    final years = TextEditingController(text: '${p['years']}');
+    var action = str(p['action']);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) => AlertDialog(
+          title: Text('Change retention: ${p['label']}'),
+          content: SizedBox(
+            width: 400,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                FieldBlock(
+                  'Keep for (years)',
+                  TextField(controller: years, decoration: fieldDecoration('')),
+                ),
+                const SizedBox(height: 10),
+                FieldBlock(
+                  'Then',
+                  DropdownButtonFormField<String>(
+                    initialValue: action,
+                    decoration: fieldDecoration(''),
+                    items: const [
+                      DropdownMenuItem(
+                        value: 'anonymise',
+                        child: Text('Anonymise personal data'),
+                      ),
+                      DropdownMenuItem(value: 'delete', child: Text('Delete')),
+                      DropdownMenuItem(value: 'keep', child: Text('Keep')),
+                    ],
+                    onChanged: (v) => set(() => action = v ?? action),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Next'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final y = int.tryParse(years.text.trim());
+    if (y == null) {
+      toast(context, 'Enter a number of years.');
+      return;
+    }
+    await requestApproval(
+      context,
+      kind: 'retention_change',
+      payload: {'record_type': p['record_type'], 'years': y, 'action': action},
+      title: 'Request retention change',
+      message:
+          '${p['label']}: ${p['years']} years, ${p['action']} → $y years, $action.',
+    );
+    _load();
+  }
+
+  Future<void> _place() async {
+    final u = await pickUser(context, title: 'Place legal hold on');
+    if (u == null || !mounted) return;
+    final authority = TextEditingController();
+    final ref = TextEditingController();
+    var scope = 'all';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) => AlertDialog(
+          title: Text('Legal hold: ${u.name}'),
+          content: SizedBox(
+            width: 420,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                FieldBlock(
+                  'Records to preserve',
+                  DropdownButtonFormField<String>(
+                    initialValue: scope,
+                    decoration: fieldDecoration(''),
+                    items: const [
+                      DropdownMenuItem(
+                        value: 'all',
+                        child: Text('All records'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'financial',
+                        child: Text('Financial records'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'chats',
+                        child: Text('Chat records'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'kyc',
+                        child: Text('KYC records'),
+                      ),
+                    ],
+                    onChanged: (v) => set(() => scope = v ?? scope),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                FieldBlock(
+                  'Requesting authority',
+                  TextField(
+                    controller: authority,
+                    decoration: fieldDecoration(
+                      'e.g. court, regulator, police',
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                FieldBlock(
+                  'Their reference',
+                  TextField(
+                    controller: ref,
+                    decoration: fieldDecoration('Order or letter number'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Next'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
     final r = await askReason(
       context,
       title: 'Place legal hold',
-      message:
-          'Records linked to the account or case are kept beyond their '
-          'normal retention period until the hold is released.',
+      message: 'While the hold is active, these records cannot be deleted, even if the user closes their account.',
       confirm: 'Place hold',
-      hint: 'Legal basis and request reference (required)',
-      extra: [
-        FieldBlock(
-          'Account or case',
-          TextField(
-            style: const TextStyle(fontSize: 13),
-            decoration: fieldDecoration('SCZ-... or DSP-...'),
-          ),
-        ),
-      ],
     );
-    if (r != null && context.mounted) toast(context, 'Legal hold placed');
+    if (r == null) return;
+    try {
+      final h = await OpsRepo.instance.holdPlace(
+        u.id,
+        scope,
+        authority.text,
+        ref.text,
+        r,
+      );
+      if (mounted) toast(context, 'Hold ${h['ref']} placed');
+      _load();
+    } catch (e) {
+      if (mounted) toast(context, friendlyError(e));
+    }
+  }
+
+  Future<void> _release(Json h) async {
+    final r = await askReason(
+      context,
+      title: 'Release ${h['ref']}',
+      message: 'Normal retention rules apply again to these records.',
+      confirm: 'Release',
+      danger: true,
+    );
+    if (r == null) return;
+    try {
+      await OpsRepo.instance.holdRelease('${h['id']}', r);
+      if (mounted) toast(context, 'Hold released');
+      _load();
+    } catch (e) {
+      if (mounted) toast(context, friendlyError(e));
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    const schedule = [
-      (
-        'Wallet ledger & transactions',
-        '7 years',
-        'Keep, then anonymise',
-        'Financial records',
-      ),
-      (
-        'Deposits, payments & provider records',
-        '7 years',
-        'Keep, then anonymise',
-        'Financial records',
-      ),
-      (
-        'Gift card records',
-        '7 years',
-        'Keep, then anonymise',
-        'Financial records',
-      ),
-      (
-        'Complaints & disputes',
-        '5 years',
-        'Delete personal data',
-        'Case closed date',
-      ),
-      ('KYC documents', '5 years after closure', 'Secure delete', 'NDPA / AML'),
-      ('Admin audit logs', '7 years', 'Never edited', 'Compliance'),
-      ('Device & login logs', '2 years', 'Anonymise', 'Security'),
-      (
-        'Messages & media',
-        'Not retained by admin',
-        'User controlled',
-        'Privacy',
-      ),
-    ];
-    const holds = [
-      (
-        'HOLD-0004',
-        'Kunle Ojo · SCZ-1000-0715',
-        'Police request LAG/22/119',
-        'Compliance · Nov 12',
-      ),
-      (
-        'HOLD-0003',
-        'Case DSP-2026-00405',
-        'Internal fraud investigation',
-        'Sarah Johnson · Nov 21',
-      ),
-    ];
+    if (_error != null) {
+      return AppCard(
+        child: EmptyState(_error!, icon: Icons.lock_outline_rounded),
+      );
+    }
+    final pol = asList(_d['policies']);
+    final holds = _d['holds'] == null ? null : asList(_d['holds']);
+    final isSuper = AdminSession.instance.isSuper;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         TableCard(
           title: 'Retention Schedule',
-          subtitle:
-              'Per record type, guided by the NDPA and financial record '
-              'rules. Changes are critical (second Super Admin approval).',
+          subtitle: 'How long each kind of record is kept (target, subject to NDPA and financial rules)',
           checkbox: false,
-          toolbar: [
-            OutlineButtonBox(
-              label: 'Request change',
-              icon: Icons.edit_outlined,
-              onTap: () => askSecurity(
-                context,
-                title: 'Change retention',
-                message:
-                    'Retention changes need a second Super Admin approval.',
-              ),
-            ),
-          ],
           cols: const [
-            Col('Record type', 26),
-            Col('Kept for', 14),
-            Col('After expiry', 16),
-            Col('Basis', 14),
+            Col('Records', 26),
+            Col('Kept for', 10),
+            Col('Then', 12),
+            Col('Basis', 26),
+            Col('Past retention', 12),
+            Col('', 14, align: TextAlign.right),
           ],
           rows: [
-            for (final s in schedule)
+            for (final p in pol)
               [
                 Text(
-                  s.$1,
+                  str(p['label']),
                   style: const TextStyle(
-                    fontSize: 12,
+                    fontSize: 12.5,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
-                Text(s.$2, style: const TextStyle(fontSize: 12)),
-                Text(s.$3, style: const TextStyle(fontSize: 12)),
                 Text(
-                  s.$4,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: AppColors.textSecondary,
+                  '${p['years']} years',
+                  style: const TextStyle(fontSize: 12.5),
+                ),
+                Text(
+                  cap(str(p['action'])),
+                  style: const TextStyle(fontSize: 12.5),
+                ),
+                Text(str(p['basis']), style: const TextStyle(fontSize: 12)),
+                Text(
+                  groupDigits(n(p['due'])),
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: n(p['due']) > 0 ? AppColors.warning : null,
                   ),
                 ),
+                if (isSuper)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: LinkText('Request change', onTap: () => _change(p)),
+                  )
+                else
+                  const SizedBox(),
               ],
           ],
           narrowRow: (i) => NarrowRow(
-            leading: const TintIcon(
-              Icons.inventory_2_outlined,
-              AppColors.brand,
-            ),
-            title: schedule[i].$1,
-            subtitle: schedule[i].$3,
-            trailing: Text(
-              schedule[i].$2,
-              style: const TextStyle(fontSize: 11.5),
-            ),
+            leading: const TintIcon(Icons.history_rounded, AppColors.brand),
+            title: str(pol[i]['label']),
+            subtitle: '${pol[i]['years']} years · ${pol[i]['action']}',
+            trailing: const SizedBox(),
           ),
-          footerNote:
-              'Deleted accounts are marked deleted, not destroyed. Records are '
-              'minimised and anonymised when their period ends.',
+          empty: 'Loading…',
+          footerNote: 'Records past retention are counted, not removed automatically: removal needs legal sign-off. Records under legal hold are excluded. Changes need two Super Admins.',
         ),
         const SizedBox(height: 18),
-        TableCard(
-          title: 'Legal Holds',
-          subtitle: 'Records preserved beyond normal retention',
-          checkbox: false,
-          toolbar: [
-            PrimaryButton(
-              label: 'Place Hold',
-              icon: Icons.add,
-              onTap: () => _newHold(context),
-            ),
-          ],
-          cols: const [
-            Col('Hold', 10),
-            Col('Subject', 20),
-            Col('Legal basis', 20),
-            Col('Placed by', 14),
-            Col('', 6),
-          ],
-          rows: [
-            for (final h in holds)
-              [
-                Text(
-                  h.$1,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.brand,
+        if (holds != null)
+          TableCard(
+            title: 'Legal Holds',
+            subtitle: 'Records preserved beyond normal retention',
+            toolbar: [
+              PrimaryButton(
+                label: 'Place Hold',
+                icon: Icons.add_rounded,
+                onTap: _place,
+              ),
+            ],
+            checkbox: false,
+            cols: const [
+              Col('Hold', 12),
+              Col('User', 20),
+              Col('Scope', 10),
+              Col('Authority', 20),
+              Col('Placed', 16),
+              Col('Status', 12),
+              Col('', 10, align: TextAlign.right),
+            ],
+            rows: [
+              for (final h in holds)
+                [
+                  Text(
+                    str(h['ref']),
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
-                ),
-                Text(h.$2, style: const TextStyle(fontSize: 12)),
-                Text(h.$3, style: const TextStyle(fontSize: 12)),
-                Text(h.$4, style: const TextStyle(fontSize: 12)),
-                RowMenu(
-                  items: const [
-                    ('access', 'View access log', false),
-                    ('release', 'Release hold', true),
-                  ],
-                  onSelected: (v) async {
-                    if (v == 'release') {
-                      final ok = await askSecurity(
-                        context,
-                        title: 'Release legal hold',
-                        message:
-                            'Released records return to the normal schedule.',
-                      );
-                      if (ok && context.mounted) {
-                        toast(context, 'Hold released');
-                      }
-                    } else {
-                      toast(context, 'Opening access log');
-                    }
-                  },
-                ),
-              ],
-          ],
-          narrowRow: (i) => NarrowRow(
-            leading: const TintIcon(Icons.gavel_rounded, AppColors.warning),
-            title: holds[i].$2,
-            subtitle: holds[i].$3,
-            trailing: Text(holds[i].$1, style: const TextStyle(fontSize: 11)),
+                  TwoLine(str(h['user_name']), str(h['user_phone'], '')),
+                  Text(
+                    cap(str(h['scope'])),
+                    style: const TextStyle(fontSize: 12.5),
+                  ),
+                  TwoLine(
+                    str(h['authority']),
+                    str(h['authority_ref'], ''),
+                    bold: false,
+                  ),
+                  TwoLine(
+                    str(h['placed_name']),
+                    fmtDate(ts(h['placed_at'])),
+                    bold: false,
+                  ),
+                  h['released_at'] == null
+                      ? const StatusChip('Active', kind: ChipKind.danger)
+                      : const StatusChip('Released', kind: ChipKind.neutral),
+                  if (h['released_at'] == null)
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: LinkText('Release', onTap: () => _release(h)),
+                    )
+                  else
+                    const SizedBox(),
+                ],
+            ],
+            narrowRow: (i) => NarrowRow(
+              leading: const TintIcon(Icons.gavel_rounded, AppColors.danger),
+              title: '${holds[i]['ref']} · ${str(holds[i]['user_name'])}',
+              subtitle: str(holds[i]['authority']),
+              trailing: const SizedBox(),
+            ),
+            empty: 'No legal holds.',
+            footerNote: 'While a hold is active, the user\'s records cannot be deleted, including when they close their account.',
           ),
-          footerNote: 'All access to retained records is logged.',
-        ),
       ],
     );
   }
 }
 
-// ── Payments & Limits ───────────────────────────────────────────────────────
+// ── Payments ────────────────────────────────────────────────────────────────
 
 class _Payments extends StatelessWidget {
-  const _Payments();
+  const _Payments({required this.s, required this.onChanged});
+  final Json s;
+  final VoidCallback onChanged;
 
-  @override
-  Widget build(BuildContext context) {
-    return _Panel(
-      title: 'Payments & Limits',
-      subtitle: 'Fees, exchange rate and limits per KYC tier',
-      critical: true,
-      children: [
-        SettingRow(
-          icon: Icons.currency_exchange_rounded,
-          color: AppColors.brand,
-          title: 'Schatz rate',
-          description: 'Real money per 1 SFZ when topping up.',
-          control: _input('₦1.00 = SFZ 1'),
-        ),
-        SettingRow(
-          icon: Icons.percent_rounded,
-          color: AppColors.success,
-          title: 'Card top-up fee',
-          description: 'Charged on top of the amount.',
-          control: _input('1.5% (max ₦2,000)'),
-        ),
-        SettingRow(
-          icon: Icons.swap_horiz_rounded,
-          color: AppColors.info,
-          title: 'Schatz transfer fee',
-          description: 'Between SchatzApp users.',
-          control: _input('Free'),
-        ),
-        SettingRow(
-          icon: Icons.card_giftcard_rounded,
-          color: AppColors.pink,
-          title: 'Schatz Gift Card values',
-          description: 'Values users can buy.',
-          control: _input('5,000 · 10,000 · 25,000 · 50,000 · 100,000'),
-        ),
-        SettingRow(
-          icon: Icons.event_busy_outlined,
-          color: AppColors.warning,
-          title: 'Gift card expiry',
-          description: 'Unloaded Schatz Gift Cards expire after.',
-          control: _drop('12 months', const ['6 months', '12 months', 'Never']),
-        ),
-        SettingRow(
-          icon: Icons.speed_rounded,
-          color: AppColors.danger,
-          title: 'Daily limit: Tier 1 (no KYC)',
-          description: 'Maximum sent per day.',
-          control: _input('SFZ 50,000'),
-        ),
-        SettingRow(
-          icon: Icons.speed_rounded,
-          color: AppColors.warning,
-          title: 'Daily limit: Tier 2 (ID verified)',
-          description: 'Maximum sent per day.',
-          control: _input('SFZ 500,000'),
-        ),
-        SettingRow(
-          icon: Icons.speed_rounded,
-          color: AppColors.success,
-          title: 'Daily limit: Tier 3 (full KYC)',
-          description: 'Maximum sent per day.',
-          control: _input('SFZ 5,000,000'),
-        ),
-        const SettingRow(
-          icon: Icons.rule_rounded,
-          color: AppColors.brand,
-          title: 'Dual approval for wallet adjustments',
-          description:
-              'Every manual credit or debit needs a second admin. Turning '
-              'this off is a critical change.',
-          control: _Toggle(true),
-          last: true,
-        ),
-      ],
-    );
-  }
-}
-
-// ── KYC ─────────────────────────────────────────────────────────────────────
-
-class _Kyc extends StatelessWidget {
-  const _Kyc();
-
-  @override
-  Widget build(BuildContext context) {
-    return _Panel(
-      title: 'KYC Settings',
-      subtitle: 'What users must submit and when',
-      children: [
-        SettingRow(
-          icon: Icons.badge_outlined,
-          color: AppColors.brand,
-          title: 'Accepted ID documents',
-          description: 'Shown to users during verification.',
-          control: _input(
-            'NIN slip, Passport, Driver\'s licence, Voter\'s card',
+  Future<void> _bank(BuildContext context, Json b) async {
+    final name = TextEditingController(text: str(b['account_name'], ''));
+    final bank = TextEditingController(text: str(b['bank_name'], ''));
+    final iban = TextEditingController(text: str(b['iban'], ''));
+    final cur = TextEditingController(text: str(b['currency'], ''));
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('New bank account details'),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              FieldBlock(
+                'Account name',
+                TextField(controller: name, decoration: fieldDecoration('')),
+              ),
+              const SizedBox(height: 10),
+              FieldBlock(
+                'Bank',
+                TextField(controller: bank, decoration: fieldDecoration('')),
+              ),
+              const SizedBox(height: 10),
+              FieldBlock(
+                'Account number / IBAN',
+                TextField(controller: iban, decoration: fieldDecoration('')),
+              ),
+              const SizedBox(height: 10),
+              FieldBlock(
+                'Currency',
+                TextField(
+                  controller: cur,
+                  decoration: fieldDecoration('e.g. EUR'),
+                ),
+              ),
+            ],
           ),
         ),
-        const SettingRow(
-          icon: Icons.face_retouching_natural_outlined,
-          color: AppColors.info,
-          title: 'Selfie with liveness check',
-          description: 'Required for Tier 2 and above.',
-          control: _Toggle(true),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Next'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+    await requestApproval(
+      context,
+      kind: 'bank_account',
+      payload: {
+        'account_name': name.text,
+        'bank_name': bank.text,
+        'iban': iban.text,
+        'currency': cur.text,
+      },
+      title: 'Request bank account change',
+      message:
+          'Users will be told to pay into ${bank.text} (${iban.text}) once approved.',
+    );
+    onChanged();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final b = asJson(s['bank']);
+    final iban = str(b['iban'], '');
+    final rules = [
+      (
+        'Top-ups need two admins',
+        'A bank transfer top-up is credited only after two different admins confirm the money arrived.',
+      ),
+      (
+        'Wallet adjustments need two admins',
+        'Credits and debits are requested by one admin and approved by another.',
+      ),
+      (
+        'Ledger cannot be edited',
+        'Transactions are never changed or deleted; corrections are new entries.',
+      ),
+      (
+        'Wallet restrictions enforced by the server',
+        'Blocked transfers, top-ups, gift cards or airtime fail even from a modified app.',
+      ),
+      (
+        'Top-up conversion',
+        'Each confirmed top-up credits the Schatz amount the user entered (the local figure moves by 1 per 100 SFZ).',
+      ),
+    ];
+    return MainSideLayout(
+      main: AppCard(
+        padding: 18,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const CardHeader(
+              title: 'Money Rules',
+              subtitle: 'Enforced by the server',
+            ),
+            const SizedBox(height: 10),
+            for (final r in rules)
+              _Row(
+                title: r.$1,
+                subtitle: r.$2,
+                trailing: const StatusChip('On', kind: ChipKind.success),
+              ),
+            const SizedBox(height: 8),
+            const Text(
+              'Fees, limits per KYC level and the exchange rate are currently set inside the mobile app. They can move here once the app reads them from the server.',
+              style: TextStyle(fontSize: 11.5, color: AppColors.textMuted),
+            ),
+          ],
         ),
-        const SettingRow(
-          icon: Icons.home_work_outlined,
-          color: AppColors.warning,
-          title: 'Proof of address',
-          description: 'Required for Tier 3.',
-          control: _Toggle(true),
-        ),
-        SettingRow(
-          icon: Icons.timer_outlined,
-          color: AppColors.success,
-          title: 'Review target',
-          description: 'Show a warning when a review waits longer.',
-          control: _drop('24 hours', const [
-            '12 hours',
-            '24 hours',
-            '48 hours',
-          ]),
-        ),
-        const SettingRow(
-          icon: Icons.groups_2_outlined,
-          color: AppColors.danger,
-          title: 'Second review for rejections',
-          description: 'A second KYC admin confirms every rejection.',
-          control: _Toggle(false),
-          last: true,
-        ),
-      ],
+      ),
+      side: SideStack(
+        children: [
+          AppCard(
+            padding: 16,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const CardHeader(
+                  title: 'Bank Transfer Account',
+                  subtitle: 'Shown to users in the app',
+                ),
+                const SizedBox(height: 8),
+                InfoLine('Account name', str(b['account_name'])),
+                InfoLine('Bank', str(b['bank_name'])),
+                InfoLine(
+                  'Account / IBAN',
+                  iban.length > 4
+                      ? '•••• ${iban.substring(iban.length - 4)}'
+                      : str(iban),
+                ),
+                InfoLine('Currency', str(b['currency'])),
+                InfoLine('Last changed', fmtDate(ts(b['updated_at']))),
+                const SizedBox(height: 10),
+                if (AdminSession.instance.isSuper)
+                  OutlineButtonBox(
+                    label: 'Request change',
+                    icon: Icons.edit_outlined,
+                    onTap: () => _bank(context, b),
+                  )
+                else
+                  const Text(
+                    'Only Super Admins can request a change.',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: AppColors.textMuted,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
 
 // ── Countries ───────────────────────────────────────────────────────────────
 
-class _Countries extends StatefulWidget {
-  const _Countries();
+class _Countries extends StatelessWidget {
+  const _Countries({required this.s, required this.onChanged});
+  final Json s;
+  final VoidCallback onChanged;
 
-  @override
-  State<_Countries> createState() => _CountriesState();
-}
-
-class _CountriesState extends State<_Countries> {
-  final _active = {
-    'NG': true,
-    'GB': true,
-    'DE': true,
-    'GH': true,
-    'US': false,
-    'CA': false,
-  };
-
-  static const _list = [
-    ('NG', 'Nigeria', '+234', 'NGN', '9,812 users'),
-    ('GB', 'United Kingdom', '+44', 'GBP', '1,204 users'),
-    ('DE', 'Germany', '+49', 'EUR', '842 users'),
-    ('GH', 'Ghana', '+233', 'GHS', '690 users'),
-    ('US', 'United States', '+1', 'USD', '90 waiting'),
-    ('CA', 'Canada', '+1', 'CAD', '45 waiting'),
-  ];
+  Future<void> _edit(BuildContext context, Json? c) async {
+    final iso = TextEditingController(text: str(c?['iso_code'], ''));
+    final name = TextEditingController(text: str(c?['name'], ''));
+    final dial = TextEditingController(text: str(c?['dial_code'], ''));
+    final cur = TextEditingController(text: str(c?['currency_code'], ''));
+    var active = c?['is_active'] != false;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) => AlertDialog(
+          title: Text(c == null ? 'Add country' : 'Edit ${c['name']}'),
+          content: SizedBox(
+            width: 400,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                FieldBlock(
+                  'Country code',
+                  TextField(
+                    controller: iso,
+                    enabled: c == null,
+                    decoration: fieldDecoration('e.g. KE'),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                FieldBlock(
+                  'Name',
+                  TextField(
+                    controller: name,
+                    decoration: fieldDecoration('e.g. Kenya'),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                FieldBlock(
+                  'Dial code',
+                  TextField(
+                    controller: dial,
+                    decoration: fieldDecoration('e.g. +254'),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                FieldBlock(
+                  'Currency',
+                  TextField(
+                    controller: cur,
+                    decoration: fieldDecoration('e.g. KES'),
+                  ),
+                ),
+                SwitchListTile(
+                  value: active,
+                  onChanged: (v) => set(() => active = v),
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(
+                    'Allow sign-ups',
+                    style: TextStyle(fontSize: 13),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Next'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+    final r = await askReason(
+      context,
+      title: 'Save country',
+      message: 'This changes who can sign up in the app.',
+      confirm: 'Save',
+    );
+    if (r == null) return;
+    try {
+      await OpsRepo.instance.countrySave(
+        iso.text,
+        name.text,
+        dial.text,
+        cur.text,
+        active,
+        r,
+      );
+      if (context.mounted) toast(context, 'Country saved');
+      onChanged();
+    } catch (e) {
+      if (context.mounted) toast(context, friendlyError(e));
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    final rows = asList(s['countries']);
+    final can = AdminSession.instance.can('settings.manage');
     return TableCard(
       title: 'Supported Countries',
       subtitle:
-          'Users can only register with a phone number from an active country',
-      checkbox: false,
+          'People can only sign up with a phone number from an active country',
       toolbar: [
-        PrimaryButton(
-          label: 'Add Country',
-          icon: Icons.add,
-          onTap: () => toast(context, 'Country form opened'),
-        ),
+        if (can)
+          PrimaryButton(
+            label: 'Add Country',
+            icon: Icons.add_rounded,
+            onTap: () => _edit(context, null),
+          ),
       ],
+      checkbox: false,
       cols: const [
-        Col('Country', 22),
-        Col('Dial code', 10),
-        Col('Currency', 10),
-        Col('Users', 14),
-        Col('Active', 10),
+        Col('Country', 26),
+        Col('Code', 10),
+        Col('Dial code', 12),
+        Col('Currency', 12),
+        Col('Users', 12),
+        Col('Sign-ups', 14),
+        Col('', 14, align: TextAlign.right),
       ],
       rows: [
-        for (final c in _list)
+        for (final c in rows)
           [
-            CountryTag(c.$1, c.$2),
-            Text(c.$3, style: const TextStyle(fontSize: 12)),
-            Text(c.$4, style: const TextStyle(fontSize: 12)),
-            Text(c.$5, style: const TextStyle(fontSize: 12)),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: BrandSwitch(
-                value: _active[c.$1]!,
-                onChanged: (v) async {
-                  final r = await askReason(
-                    context,
-                    title: v ? 'Enable ${c.$2}' : 'Disable ${c.$2}',
-                    message: v
-                        ? 'New users from ${c.$2} can register.'
-                        : 'No new sign-ups from ${c.$2}. Existing users keep '
-                              'their accounts.',
-                  );
-                  if (r != null && mounted) setState(() => _active[c.$1] = v);
-                },
+            Text(
+              str(c['name']),
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
               ),
             ),
+            Text(str(c['iso_code']), style: const TextStyle(fontSize: 12.5)),
+            Text(str(c['dial_code']), style: const TextStyle(fontSize: 12.5)),
+            Text(
+              str(c['currency_code']),
+              style: const TextStyle(fontSize: 12.5),
+            ),
+            Text(
+              groupDigits(n(c['users'])),
+              style: const TextStyle(fontSize: 12.5),
+            ),
+            c['is_active'] == true
+                ? const StatusChip('Open', kind: ChipKind.success)
+                : const StatusChip('Closed', kind: ChipKind.neutral),
+            if (can)
+              Align(
+                alignment: Alignment.centerRight,
+                child: LinkText('Edit', onTap: () => _edit(context, c)),
+              )
+            else
+              const SizedBox(),
           ],
       ],
       narrowRow: (i) => NarrowRow(
         leading: const TintIcon(Icons.public_rounded, AppColors.brand),
-        title: _list[i].$2,
-        subtitle: '${_list[i].$3} · ${_list[i].$4}',
-        trailing: TintTag(
-          _active[_list[i].$1]! ? 'Active' : 'Off',
-          AppColors.brand,
-        ),
+        title: str(rows[i]['name']),
+        subtitle: '${rows[i]['dial_code']} · ${rows[i]['currency_code']}',
+        trailing: Text(groupDigits(n(rows[i]['users']))),
       ),
+      empty: 'Loading…',
     );
   }
 }
 
-// ── Email & SMS ─────────────────────────────────────────────────────────────
+// ── System health ───────────────────────────────────────────────────────────
 
-class _Messaging extends StatelessWidget {
-  const _Messaging();
+class _Health extends StatefulWidget {
+  const _Health();
 
   @override
-  Widget build(BuildContext context) {
-    return _Panel(
-      title: 'Email & SMS',
-      subtitle: 'Senders used for OTPs and notifications',
-      children: [
-        SettingRow(
-          icon: Icons.mail_outline_rounded,
-          color: AppColors.brand,
-          title: 'Sender email',
-          description: 'From address for emails.',
-          control: _input('no-reply@schatzapp.com'),
-        ),
-        SettingRow(
-          icon: Icons.sms_outlined,
-          color: AppColors.info,
-          title: 'SMS sender ID',
-          description: 'Name shown on OTP messages.',
-          control: _input('SchatzApp'),
-        ),
-        SettingRow(
-          icon: Icons.speed_rounded,
-          color: AppColors.warning,
-          title: 'OTP rate limit',
-          description: 'Per phone number (otp_rate_limit).',
-          control: _drop('5 per hour', const [
-            '3 per hour',
-            '5 per hour',
-            '10 per hour',
-          ]),
-        ),
-        const SettingRow(
-          icon: Icons.visibility_off_outlined,
-          color: AppColors.pink,
-          title: 'Camouflage Private Chat Lock notifications',
-          description:
-              'Locked chats never show the sender or message in a '
-              'notification.',
-          control: _Toggle(true),
-          last: true,
-        ),
-      ],
-    );
-  }
+  State<_Health> createState() => _HealthState();
 }
 
-// ── Integrations ────────────────────────────────────────────────────────────
+class _HealthState extends State<_Health> {
+  Json _h = {};
+  String? _error;
 
-class _Integrations extends StatelessWidget {
-  const _Integrations();
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final h = await OpsRepo.instance.health();
+      if (mounted) setState(() => _h = h);
+    } catch (e) {
+      if (mounted) setState(() => _error = friendlyError(e));
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    const items = [
+    if (_error != null) {
+      return AppCard(
+        child: EmptyState(_error!, icon: Icons.lock_outline_rounded),
+      );
+    }
+    if (_h.isEmpty) {
+      return const AppCard(
+        child: Padding(
+          padding: EdgeInsets.all(40),
+          child: Center(child: CircularProgressIndicator()),
+        ),
+      );
+    }
+    final chain = asJson(_h['audit_chain']);
+    final checks = [
       (
-        'Supabase',
-        'Database, auth, storage',
-        'Connected',
-        Icons.storage_rounded,
-        AppColors.success,
+        'Audit log chain',
+        chain['ok'] == true
+            ? 'Unbroken (${chain['checked']} entries)'
+            : 'Broken at #${chain['broken_at']}',
+        chain['ok'] == true,
       ),
       (
-        'Reloadly',
-        'Airtime, data and brand gift cards',
-        'Connected',
-        Icons.phone_android_rounded,
-        AppColors.warning,
+        'Stuck purchases (pending 15+ min)',
+        '${_h['stuck_purchases']}',
+        n(_h['stuck_purchases']) == 0,
       ),
       (
-        'Paystack',
-        'Card top-ups',
-        'Connected',
-        Icons.credit_card_rounded,
-        AppColors.info,
+        'Failed transactions (24h)',
+        '${_h['failed_txn_24h']}',
+        n(_h['failed_txn_24h']) < 5,
       ),
       (
-        'Providus Bank',
-        'Bank transfers & payouts',
-        'Degraded',
-        Icons.account_balance_outlined,
-        AppColors.brand,
+        'Top-ups waiting for approval',
+        '${_h['pending_deposits']}',
+        n(_h['pending_deposits']) < 10,
       ),
       (
-        'Agora',
-        'Voice and video calls',
-        'Connected',
-        Icons.videocam_outlined,
-        AppColors.teal,
-      ),
-      (
-        'Firebase Cloud Messaging',
-        'Push notifications',
-        'Connected',
-        Icons.notifications_none_rounded,
-        AppColors.danger,
-      ),
-      (
-        'Crypto partner',
-        'Planned',
-        'Not connected',
-        Icons.currency_bitcoin_rounded,
-        AppColors.grey,
+        'Failed or missed calls (24h)',
+        '${_h['failed_calls_24h']} of ${_h['calls_24h']}',
+        true,
       ),
     ];
-    return AppCard(
-      child: Column(
+    return MainSideLayout(
+      main: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const CardHeader(
-            title: 'Integrations',
-            subtitle:
-                'Keys live in Supabase secrets, never in this app. Rotating '
-                'a key is a critical change.',
-          ),
-          const SizedBox(height: 8),
-          for (final (i, it) in items.indexed)
-            SettingRow(
-              icon: it.$4,
-              color: it.$5,
-              title: it.$1,
-              description: it.$2,
-              last: i == items.length - 1,
-              control: Row(
-                children: [
-                  DotChip(
-                    it.$3,
-                    kind: switch (it.$3) {
-                      'Connected' => ChipKind.success,
-                      'Degraded' => ChipKind.warning,
-                      _ => ChipKind.neutral,
-                    },
-                  ),
-                  const Spacer(),
-                  OutlineButtonBox(
-                    label: it.$3 == 'Not connected' ? 'Connect' : 'Test',
-                    onTap: () => toast(context, '${it.$1}: test started'),
-                  ),
-                ],
+          TileGrid(
+            minTileWidth: 180,
+            maxColumns: 4,
+            gap: 18,
+            allowedColumns: const [1, 2, 4],
+            children: [
+              StatCard(
+                label: 'Online Now',
+                value: groupDigits(n(_h['online_users'])),
+                change: 'app users',
+                icon: Icons.wifi_tethering_rounded,
+                color: AppColors.success,
+                background: AppColors.successSoft,
               ),
+              StatCard(
+                label: 'Messages (24h)',
+                value: groupDigits(n(_h['messages_24h'])),
+                change: 'sent in chats',
+                icon: Icons.chat_bubble_outline_rounded,
+                color: AppColors.brand,
+                background: AppColors.brandSoft,
+              ),
+              StatCard(
+                label: 'Calls (24h)',
+                value: groupDigits(n(_h['calls_24h'])),
+                change: 'voice and video',
+                icon: Icons.call_outlined,
+                color: AppColors.info,
+                background: AppColors.infoSoft,
+              ),
+              StatCard(
+                label: 'Web Sessions',
+                value: groupDigits(n(_h['active_web_sessions'])),
+                change: 'active web devices',
+                icon: Icons.laptop_rounded,
+                color: AppColors.warning,
+                background: AppColors.warningSoft,
+              ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          AppCard(
+            padding: 18,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: CardHeader(
+                        title: 'Checks',
+                        subtitle:
+                            'Checked ${fmtDateTime(ts(_h['checked_at']))}',
+                      ),
+                    ),
+                    OutlineButtonBox(
+                      label: 'Run again',
+                      icon: Icons.refresh_rounded,
+                      onTap: _load,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                for (final c in checks)
+                  _Row(
+                    title: c.$1,
+                    subtitle: c.$2,
+                    trailing: StatusChip(
+                      c.$3 ? 'OK' : 'Check',
+                      kind: c.$3 ? ChipKind.success : ChipKind.warning,
+                    ),
+                  ),
+              ],
             ),
+          ),
+        ],
+      ),
+      side: SideStack(
+        children: [
+          AppCard(
+            padding: 16,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                CardHeader(
+                  title: 'Database',
+                  subtitle: 'Total ${_bytes(n(_h['db_size']))}',
+                ),
+                const SizedBox(height: 8),
+                for (final t in asList(_h['tables']))
+                  InfoLine(
+                    str(t['name']),
+                    '${groupDigits(n(t['rows']))} rows · ${_bytes(n(t['size']))}',
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 18),
+          AppCard(
+            padding: 16,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const CardHeader(title: 'File Storage'),
+                const SizedBox(height: 8),
+                for (final b in asList(_h['storage']))
+                  InfoLine(
+                    str(b['bucket']),
+                    '${groupDigits(n(b['files']))} files · ${_bytes(n(b['size']))}',
+                  ),
+              ],
+            ),
+          ),
         ],
       ),
     );
   }
 }
 
-// ── System Health (Technical) ───────────────────────────────────────────────
-
-class _Health extends StatelessWidget {
-  const _Health();
-
-  @override
-  Widget build(BuildContext context) {
-    const services = [
-      ('API (Edge Functions)', 'Operational', '142 ms'),
-      ('Database', 'Operational', '18 ms'),
-      ('Realtime', 'Operational', '64 ms'),
-      ('Storage', 'Operational', '95 ms'),
-      ('Push notifications', 'Operational', '—'),
-      ('Bank transfers', 'Degraded', '2.4 s'),
-    ];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        AppCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const CardHeader(
-                title: 'Services',
-                subtitle: 'Live status of SchatzApp services and providers',
-              ),
-              const SizedBox(height: 8),
-              for (final s in services)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          s.$1,
-                          style: const TextStyle(fontSize: 12.5),
-                        ),
-                      ),
-                      Text(
-                        s.$3,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                      const SizedBox(width: 14),
-                      DotChip(
-                        s.$2,
-                        kind: s.$2 == 'Operational'
-                            ? ChipKind.success
-                            : ChipKind.warning,
-                      ),
-                    ],
-                  ),
-                ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 18),
-        AppCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const CardHeader(
-                title: 'Errors & Crashes',
-                subtitle: 'Last 7 days',
-              ),
-              const SizedBox(height: 14),
-              const LineChart(
-                height: 200,
-                labels: [
-                  'Nov 21',
-                  'Nov 22',
-                  'Nov 23',
-                  'Nov 24',
-                  'Nov 25',
-                  'Nov 26',
-                  'Nov 27',
-                ],
-                series: [
-                  ChartSeries(
-                    name: 'API errors',
-                    color: AppColors.danger,
-                    values: [42, 38, 51, 47, 33, 29, 24],
-                  ),
-                  ChartSeries(
-                    name: 'App crashes',
-                    color: AppColors.warning,
-                    values: [12, 9, 14, 11, 8, 7, 6],
-                  ),
-                  ChartSeries(
-                    name: 'Failed integrations',
-                    color: AppColors.info,
-                    dashed: true,
-                    values: [18, 16, 22, 30, 21, 17, 15],
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              for (final e in const [
-                ('topup-webhook', 'Timeout calling Providus', '14 today'),
-                ('reloadly-order', '409 duplicate order', '3 today'),
-                ('Android 1.4.2', 'NullPointer in chat_thread', '6 today'),
-              ])
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: Row(
-                    children: [
-                      const TintIcon(
-                        Icons.bug_report_outlined,
-                        AppColors.danger,
-                        size: 30,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(child: TwoLine(e.$1, e.$2)),
-                      Text(e.$3, style: const TextStyle(fontSize: 11.5)),
-                    ],
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-// ── Maintenance ─────────────────────────────────────────────────────────────
-
-class _Maintenance extends StatelessWidget {
-  const _Maintenance();
+class _Row extends StatelessWidget {
+  const _Row({
+    required this.title,
+    required this.subtitle,
+    required this.trailing,
+  });
+  final String title;
+  final String subtitle;
+  final Widget trailing;
 
   @override
   Widget build(BuildContext context) {
-    return _Panel(
-      title: 'Maintenance',
-      subtitle: 'Planned downtime and app versions',
-      children: [
-        const SettingRow(
-          icon: Icons.handyman_outlined,
-          color: AppColors.danger,
-          title: 'Maintenance mode',
-          description: 'Users see a maintenance screen. Admins keep access.',
-          control: _Toggle(false, note: 'Wallet transfers pause while on.'),
-        ),
-        SettingRow(
-          icon: Icons.campaign_outlined,
-          color: AppColors.warning,
-          title: 'Maintenance message',
-          description: 'Shown in the app.',
-          control: _input('We are improving SchatzApp. Back soon.'),
-        ),
-        SettingRow(
-          icon: Icons.system_update_rounded,
-          color: AppColors.brand,
-          title: 'Minimum app version',
-          description: 'Older apps must update (forced update).',
-          control: _input('Android 1.4.0 · iOS 1.4.0'),
-        ),
-        SettingRow(
-          icon: Icons.web_rounded,
-          color: AppColors.info,
-          title: 'Web app',
-          description: 'web.schatzapp.com sign-in.',
-          control: _drop('Enabled', const ['Enabled', 'Disabled']),
-          last: true,
-        ),
-      ],
-    );
-  }
-}
-
-// ── Side column ─────────────────────────────────────────────────────────────
-
-class _Side extends StatelessWidget {
-  const _Side();
-
-  @override
-  Widget build(BuildContext context) {
-    return SideStack(
-      children: [
-        AppCard(
-          padding: 16,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const CardHeader(title: 'Quick Actions'),
-              const SizedBox(height: 6),
-              for (final q in const [
-                (
-                  'Clear Cache',
-                  'Remove system cache and temporary files',
-                  Icons.cleaning_services_outlined,
-                  AppColors.info,
-                ),
-                (
-                  'Backup Database',
-                  'Create a new database backup',
-                  Icons.backup_outlined,
-                  AppColors.success,
-                ),
-                (
-                  'System Maintenance',
-                  'Run system maintenance tasks',
-                  Icons.handyman_outlined,
-                  AppColors.brand,
-                ),
-                (
-                  'View System Info',
-                  'View detailed system information',
-                  Icons.info_outline_rounded,
-                  AppColors.info,
-                ),
-              ])
-                InkWell(
-                  onTap: () => toast(context, '${q.$1} started'),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 7),
-                    child: Row(
-                      children: [
-                        TintIcon(q.$3, q.$4, size: 32),
-                        const SizedBox(width: 10),
-                        Expanded(child: TwoLine(q.$1, q.$2)),
-                        const Icon(
-                          Icons.chevron_right_rounded,
-                          size: 18,
-                          color: AppColors.textSecondary,
-                        ),
-                      ],
-                    ),
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: AppColors.border)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 18),
-        const AppCard(
-          padding: 16,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              CardHeader(title: 'System Information'),
-              SizedBox(height: 6),
-              InfoLine('System Version', 'v1.0.0'),
-              InfoLine(
-                'Environment',
-                '',
-                valueWidget: Align(
-                  alignment: Alignment.centerLeft,
-                  child: TintTag('Production', AppColors.success),
+                const SizedBox(height: 3),
+                Text(
+                  subtitle,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppColors.textSecondary,
+                  ),
                 ),
-              ),
-              InfoLine('Server Time', 'Nov 27, 2026 10:30 AM'),
-              InfoLine('Database', 'PostgreSQL 17 (Supabase)'),
-              InfoLine('Hosting', 'GitHub Pages + Supabase'),
-              InfoLine('Uptime', '15d 7h 24m'),
-            ],
+              ],
+            ),
           ),
-        ),
-        const SizedBox(height: 18),
-        const DonutCard(
-          title: 'Storage Usage',
-          centerTop: '65%',
-          centerBottom: 'Used',
-          items: [
-            ('Used (GB)', 65.2, AppColors.brand),
-            ('Available (GB)', 34.8, Color(0xFF86E3C8)),
-          ],
-        ),
-        const SizedBox(height: 18),
-        const HelpCard('Learn more about system settings and configuration.'),
-      ],
+          const SizedBox(width: 12),
+          trailing,
+        ],
+      ),
     );
   }
 }

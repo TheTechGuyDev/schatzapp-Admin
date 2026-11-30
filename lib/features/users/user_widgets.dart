@@ -251,12 +251,9 @@ class _ActionDialogState extends State<_ActionDialog> {
                 const SizedBox(height: 10),
                 Text(
                   switch (a) {
-                    AccountActionKind.restrict =>
-                      'The user can still sign in and read, but cannot send messages, start calls or use the wallet.',
-                    AccountActionKind.suspend =>
-                      'The user is signed out on every device and cannot sign in until the period ends.',
-                    _ =>
-                      'The user is signed out on every device and cannot sign in again.',
+                    AccountActionKind.restrict => 'The user can still sign in and read, but cannot send messages, start calls or use the wallet.',
+                    AccountActionKind.suspend => 'The user is signed out on every device and cannot sign in until the period ends.',
+                    _ => 'The user is signed out on every device and cannot sign in again.',
                   },
                   style: const TextStyle(
                     fontSize: 12,

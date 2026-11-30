@@ -5,7 +5,7 @@ import '../../data/live/admin_repo.dart' show friendlyError;
 import '../../data/live/fmt.dart';
 import '../../data/live/money_repo.dart';
 import '../../data/live/users_repo.dart' show Json, asJson, asList;
-import '../../data/sample_finance.dart' show MoneyKind;
+import '../../data/money_kind.dart' show MoneyKind;
 import '../../theme/app_colors.dart';
 import '../../widgets/avatar.dart';
 import '../../widgets/kit.dart';
@@ -90,8 +90,7 @@ class _TracePageState extends State<TracePage> {
     _reason ??= await askReason(
       context,
       title: 'Why are you tracing this?',
-      message:
-          'Tracing shows money moving between accounts. Your reason is saved with every trace you run on this page.',
+      message: 'Tracing shows money moving between accounts. Your reason is saved with every trace you run on this page.',
       confirm: 'Trace',
     );
     if (_reason == null || !mounted) return;
@@ -130,14 +129,15 @@ class _TracePageState extends State<TracePage> {
       from: out ? me : other,
       to: out ? other : me,
       amount:
-          '${amt(n(t['amount']), '${t['currency']}')}${n(t['fee']) > 0 ? ' (fee ${amt(n(t['fee']), '${t['currency']}')})' : ''}',
+          '${txnAmt(t)}${n(t['fee']) > 0 ? ' (fee ${sfz(n(t['fee']))})' : ''}',
       ref: shortRef('${t['reference']}'),
       provider: str(t['provider'], 'SchatzApp ledger'),
       when: fmtDateTime(ts(t['created_at'])),
       icon: look.$1,
       color: look.$2,
       status: '${t['status']}',
-      note: meta['failureMessage'] as String? ??
+      note:
+          meta['failureMessage'] as String? ??
           (meta['note'] is String && '${meta['note']}' != 'fee'
               ? 'Note: ${meta['note']}'
               : meta['note'] == 'fee'
@@ -183,9 +183,19 @@ class _TracePageState extends State<TracePage> {
     final hops = r == null ? <_Hop>[] : _hops(r);
     final gc = r == null ? <String, dynamic>{} : asJson(r['giftcard']);
     final acct = r == null ? <String, dynamic>{} : asJson(r['account']);
-    final people = <String>{
-      for (final h in hops) ...[h.from.split(' · ').first, h.to.split(' · ').first],
-    }..removeWhere((p) => p.startsWith('Gift') || p.startsWith('Bank') || p == 'Provider' || p == 'SchatzApp');
+    final people =
+        <String>{
+          for (final h in hops) ...[
+            h.from.split(' · ').first,
+            h.to.split(' · ').first,
+          ],
+        }..removeWhere(
+          (p) =>
+              p.startsWith('Gift') ||
+              p.startsWith('Bank') ||
+              p == 'Provider' ||
+              p == 'SchatzApp',
+        );
     return PageBody(
       children: [
         Row(
@@ -232,11 +242,17 @@ class _TracePageState extends State<TracePage> {
                 segments: const [
                   ButtonSegment(
                     value: true,
-                    label: Text('Where it went', style: TextStyle(fontSize: 12)),
+                    label: Text(
+                      'Where it went',
+                      style: TextStyle(fontSize: 12),
+                    ),
                   ),
                   ButtonSegment(
                     value: false,
-                    label: Text('Where it came from', style: TextStyle(fontSize: 12)),
+                    label: Text(
+                      'Where it came from',
+                      style: TextStyle(fontSize: 12),
+                    ),
                   ),
                 ],
                 selected: {_forward},
@@ -253,8 +269,7 @@ class _TracePageState extends State<TracePage> {
                 children: [
                   const CardHeader(
                     title: 'Trace funds',
-                    subtitle:
-                        'Enter a transaction reference, Schatz gift card code, top-up reference or account number.',
+                    subtitle: 'Enter a transaction reference, Schatz gift card code, top-up reference or account number.',
                   ),
                   const SizedBox(height: 14),
                   Wrap(
@@ -344,9 +359,16 @@ class _TracePageState extends State<TracePage> {
                     spacing: 24,
                     runSpacing: 8,
                     children: [
-                      _Meta('Value', amt(n(gc['value']), str(gc['currency'], '')), bold: true),
+                      _Meta(
+                        'Value',
+                        amt(n(gc['value']), str(gc['currency'], '')),
+                        bold: true,
+                      ),
                       _Meta('Bought by', str(gc['buyer'])),
-                      _Meta('Delivered', '${str(gc['delivery'])}${gc['recipient_email'] == null ? '' : ' · ${gc['recipient_email']}'}'),
+                      _Meta(
+                        'Delivered',
+                        '${str(gc['delivery'])}${gc['recipient_email'] == null ? '' : ' · ${gc['recipient_email']}'}',
+                      ),
                       _Meta('Recipient', str(gc['recipient'])),
                       _Meta('Redeemed by', str(gc['redeemer'], 'Not yet')),
                       _Meta('Redeemed at', fmtDateTime(ts(gc['redeemed_at']))),
@@ -399,11 +421,14 @@ class _TracePageState extends State<TracePage> {
                   ActivityRow(
                     icon: txnLook('${t['type']}').$1,
                     color: txnLook('${t['type']}').$2,
-                    title: '${txnLabel('${t['type']}')} · ${shortRef('${t['reference']}')}',
+                    title:
+                        '${txnLabel('${t['type']}')} · ${shortRef('${t['reference']}')}',
                     amount:
-                        '${txnIsOut('${t['type']}') ? '-' : '+'}${amt(n(t['amount']), '${t['currency']}')}',
+                        '${txnIsOut('${t['type']}') ? '-' : '+'}${txnAmt(t)}',
                     time: fmtDateTime(ts(t['created_at'])),
-                    amountColor: txnIsOut('${t['type']}') ? null : AppColors.success,
+                    amountColor: txnIsOut('${t['type']}')
+                        ? null
+                        : AppColors.success,
                   ),
                 const SizedBox(height: 8),
                 const Text(
@@ -550,7 +575,10 @@ class _HopTile extends StatelessWidget {
                       ),
                       MoneyKindTag(hop.kind),
                       if (hop.status != null)
-                        StatusChip(cap(hop.status!), kind: statusChip(hop.status!)),
+                        StatusChip(
+                          cap(hop.status!),
+                          kind: statusChip(hop.status!),
+                        ),
                     ],
                   ),
                   const SizedBox(height: 10),
@@ -576,7 +604,11 @@ class _HopTile extends StatelessWidget {
                       _Meta('Amount', hop.amount, bold: true),
                       InkWell(
                         onTap: hop.onTap,
-                        child: _Meta('Reference', hop.ref, color: AppColors.brand),
+                        child: _Meta(
+                          'Reference',
+                          hop.ref,
+                          color: AppColors.brand,
+                        ),
                       ),
                       _Meta('Provider', hop.provider),
                       _Meta('Time', hop.when),
@@ -632,7 +664,8 @@ class _Party extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final name = text.split('·').first.trim();
-    final isPerson = !name.startsWith('Gift') &&
+    final isPerson =
+        !name.startsWith('Gift') &&
         !name.startsWith('Bank') &&
         !name.startsWith('SchatzApp') &&
         !name.startsWith('+') &&

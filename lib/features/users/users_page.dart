@@ -45,6 +45,21 @@ const _searchFields = [
 class _UsersPageState extends State<UsersPage> {
   int _tab = 0;
   String _q = '';
+  final _search = TextEditingController();
+  String? _appliedQuery;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // The top bar search opens /users?q=...
+    final q = GoRouterState.of(context).uri.queryParameters['q'];
+    if (q != null && q != _appliedQuery) {
+      _appliedQuery = q;
+      _q = q;
+      _search.text = q;
+      _page = 1;
+    }
+  }
   String _field = _searchFields.first;
   int _page = 1;
   static const _perPage = 20;
@@ -101,9 +116,8 @@ class _UsersPageState extends State<UsersPage> {
     }).toList();
   }
 
-  int _count(AccountStatus? s) => s == null
-      ? _users.length
-      : _users.where((u) => u.status == s).length;
+  int _count(AccountStatus? s) =>
+      s == null ? _users.length : _users.where((u) => u.status == s).length;
 
   Future<void> _act(AdminUser u, AccountActionKind a) async {
     final ok = await showAccountActionDialog(context, u, a);
@@ -204,6 +218,7 @@ class _UsersPageState extends State<UsersPage> {
                   child: SizedBox(
                     height: 38,
                     child: TextField(
+                      controller: _search,
                       onChanged: (v) => setState(() {
                         _q = v.trim();
                         _page = 1;
@@ -310,7 +325,11 @@ class _UsersPageState extends State<UsersPage> {
                     cells: [
                       Row(
                         children: [
-                          Avatar(name: u.name, size: 34, online: u.lastActive == 'Online now'),
+                          Avatar(
+                            name: u.name,
+                            size: 34,
+                            online: u.lastActive == 'Online now',
+                          ),
                           const SizedBox(width: 10),
                           Expanded(
                             child: TwoLine(
@@ -659,8 +678,8 @@ class _UsersSide extends StatelessWidget {
                 for (final r in recent)
                   (
                     switch ('${r['action']}') {
-                      'Restricted Account' || 'Restricted Wallet' =>
-                        Icons.lock_outline_rounded,
+                      'Restricted Account' ||
+                      'Restricted Wallet' => Icons.lock_outline_rounded,
                       'Suspended Account' => Icons.pause_circle_outline_rounded,
                       'Blocked Account' => Icons.block_rounded,
                       'Flagged User' => Icons.flag_outlined,

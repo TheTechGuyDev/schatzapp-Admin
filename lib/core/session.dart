@@ -2,6 +2,9 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
+import 'nav_counts.dart';
+
 import 'package:web/web.dart' as web;
 
 import 'config.dart';
@@ -282,6 +285,28 @@ class AdminSession extends ChangeNotifier {
     return null;
   }
 
+  /// Confirms the signed-in admin again with password and authenticator
+  /// code. Super Admin approvals require this within the last 10 minutes;
+  /// the server reads it from the signed session token. Returns an error
+  /// message, or null when confirmed.
+  Future<String?> reconfirm(String password, String code) async {
+    final email = _sb.auth.currentUser?.email;
+    if (email == null) return 'Sign in again first.';
+    try {
+      await _sb.auth.signInWithPassword(email: email, password: password);
+    } catch (_) {
+      return 'Password is not correct.';
+    }
+    try {
+      final id = (await _sb.auth.mfa.listFactors()).totp.firstOrNull?.id;
+      if (id == null) return 'No authenticator is set up.';
+      await _sb.auth.mfa.challengeAndVerify(factorId: id, code: code.trim());
+    } catch (_) {
+      return 'Authenticator code is not correct.';
+    }
+    return null;
+  }
+
   Future<void> sendReset(String email) async {
     try {
       await _sb.auth.resetPasswordForEmail(
@@ -292,6 +317,7 @@ class AdminSession extends ChangeNotifier {
   }
 
   Future<void> signOut({String event = 'signed_out'}) async {
+    NavCounts.instance.stop();
     if (stage == AuthStage.ready) {
       try {
         await _sb.rpc('admin_record_session', params: {'p_event': event});

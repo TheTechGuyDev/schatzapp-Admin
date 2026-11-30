@@ -1,6 +1,8 @@
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../settings/approvals.dart';
+
 import '../../core/session.dart';
 import '../../data/live/admin_repo.dart';
 import '../../theme/app_colors.dart';
@@ -176,7 +178,7 @@ class _RolesPageState extends State<RolesPage> {
                   if (role?.isSuper == true)
                     const Padding(
                       padding: EdgeInsets.only(bottom: 10),
-                      child: SampleNote(
+                      child: InfoNote(
                         'Super Administrators have every permission. Changes '
                         'to Super Admins go through dual approval.',
                       ),
@@ -184,7 +186,7 @@ class _RolesPageState extends State<RolesPage> {
                   else if (!_me.isSuper)
                     const Padding(
                       padding: EdgeInsets.only(bottom: 10),
-                      child: SampleNote(
+                      child: InfoNote(
                         'Only a Super Admin can grant company finances or '
                         'admin-management permissions.',
                       ),
@@ -384,7 +386,7 @@ class _RolesPageState extends State<RolesPage> {
                   'Role',
                   _roleDropdown(options, roleId, (v) => set(() => roleId = v)),
                 ),
-                const SampleNote(
+                const InfoNote(
                   'They get an email to set a password, then must set up an '
                   'authenticator app at their first sign-in. Use a work email '
                   'that is not already a SchatzApp user account. Super Admin '
@@ -490,11 +492,29 @@ class _RolesPageState extends State<RolesPage> {
       case 'resend':
         await _do(() => _repo.resendInvite(a.userId), 'Invite sent again');
       case 'promote':
-        toast(
+        if (await requestApproval(
           context,
-          'Super Admin promotion with dual approval goes live in backend '
-          'Phase 6.',
-        );
+          kind: 'promote_super',
+          target: a.userId,
+          title: 'Promote ${a.name} to Super Admin',
+          message:
+              '${a.name} (${a.email}) would get full control of the admin '
+              'panel. Check who this person is before continuing.',
+        )) {
+          setState(() => _tab = _tabs.length - 1);
+        }
+      case 'demote':
+        if (await requestApproval(
+          context,
+          kind: 'remove_super',
+          target: a.userId,
+          title: 'Remove Super Admin from ${a.name}',
+          message:
+              '${a.name} would become an Administrator. At least two Super '
+              'Admins must remain.',
+        )) {
+          setState(() => _tab = _tabs.length - 1);
+        }
     }
   }
 
@@ -871,8 +891,10 @@ class _RolesPageState extends State<RolesPage> {
                         ('resend', 'Resend invite', false),
                       if (!a.isSuper && a.mfa)
                         ('reset', 'Reset authenticator', false),
-                      if (!a.isSuper)
+                      if (!a.isSuper && _me.isSuper && a.status == 'active')
                         ('promote', 'Request Super Admin promotion', false),
+                      if (a.isSuper && _me.isSuper)
+                        ('demote', 'Request Super Admin removal', true),
                       if (!a.isSuper && a.status != 'disabled')
                         ('disable', 'Disable account', true),
                       if (a.status == 'disabled')
@@ -892,23 +914,16 @@ class _RolesPageState extends State<RolesPage> {
         ),
       ),
       footerNote:
-          'Super Admin accounts are only changed through dual approval '
-          '(backend Phase 6).',
+          'Super Admin accounts are only changed through two-Super-Admin '
+          'approval (see the Super Admin Requests tab).',
     );
   }
 
   Widget _requests() {
-    return TableCard(
+    return ApprovalsTable(
       tabs: _tabs,
       tab: _tab,
       onTab: (i) => setState(() => _tab = i),
-      checkbox: false,
-      cols: const [Col('Request', 30), Col('Status', 12)],
-      rows: const [],
-      narrowRow: (_) => const SizedBox(),
-      empty:
-          'No Super Admin requests yet. Promotion and removal with dual '
-          'approval go live in backend Phase 6.',
     );
   }
 }

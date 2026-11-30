@@ -1,6 +1,8 @@
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/nav_counts.dart';
+
 import '../core/modules.dart';
 import '../core/session.dart';
 import '../theme/app_colors.dart';
@@ -84,15 +86,18 @@ class SideNav extends StatelessWidget {
             : const Divider(color: AppColors.border, height: 1),
       ),
       for (final m in items)
-        _NavItem(
-          module: m,
-          active: location.startsWith(m.path),
-          expanded: expanded,
-          badge: navBadges[m.id],
-          onTap: () {
-            onNavigate?.call();
-            context.go(m.path);
-          },
+        ValueListenableBuilder<Map<String, int>>(
+          valueListenable: NavCounts.instance.counts,
+          builder: (context, counts, _) => _NavItem(
+            module: m,
+            active: location.startsWith(m.path),
+            expanded: expanded,
+            badge: counts[m.id],
+            onTap: () {
+              onNavigate?.call();
+              context.go(m.path);
+            },
+          ),
         ),
     ];
   }

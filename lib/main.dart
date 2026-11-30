@@ -39,15 +39,13 @@ class _StartupState extends State<_Startup> {
     } on TimeoutException {
       if (mounted) {
         setState(
-          () => _error =
-              'The server is taking too long to answer. Check your internet connection and try again.',
+          () => _error = 'The server is taking too long to answer. Check your internet connection and try again.',
         );
       }
     } catch (_) {
       if (mounted) {
         setState(
-          () => _error =
-              'Could not start the admin panel. Check your internet connection and try again.',
+          () => _error = 'Could not start the admin panel. Check your internet connection and try again.',
         );
       }
     }
@@ -67,8 +65,12 @@ class _StartupState extends State<_Startup> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Image.asset('assets/images/logo.png', width: 64, height: 64,
-                    errorBuilder: (_, _, _) => const SizedBox(height: 64)),
+                Image.asset(
+                  'assets/images/logo.png',
+                  width: 64,
+                  height: 64,
+                  errorBuilder: (_, _, _) => const SizedBox(height: 64),
+                ),
                 const SizedBox(height: 18),
                 if (_error == null) ...[
                   const SizedBox(
@@ -79,7 +81,10 @@ class _StartupState extends State<_Startup> {
                   const SizedBox(height: 14),
                   const Text(
                     'Connecting securely…',
-                    style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: AppColors.textSecondary,
+                    ),
                   ),
                 ] else ...[
                   ConstrainedBox(
@@ -87,7 +92,10 @@ class _StartupState extends State<_Startup> {
                     child: Text(
                       _error!,
                       textAlign: TextAlign.center,
-                      style: const TextStyle(fontSize: 13.5, color: AppColors.text),
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        color: AppColors.text,
+                      ),
                     ),
                   ),
                   const SizedBox(height: 16),

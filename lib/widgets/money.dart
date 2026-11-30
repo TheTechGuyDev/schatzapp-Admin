@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../data/sample_finance.dart';
+import '../data/money_kind.dart';
 import '../theme/app_colors.dart';
 
 /// Icon and colour for a transaction type key.

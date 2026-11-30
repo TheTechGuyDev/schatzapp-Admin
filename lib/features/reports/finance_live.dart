@@ -20,7 +20,12 @@ class FinanceLive extends StatefulWidget {
   State<FinanceLive> createState() => _FinanceLiveState();
 }
 
-const _ranges = {'Last 7 days': 7, 'Last 30 days': 30, 'Last 90 days': 90, 'Last 12 months': 365};
+const _ranges = {
+  'Last 7 days': 7,
+  'Last 30 days': 30,
+  'Last 90 days': 90,
+  'Last 12 months': 365,
+};
 
 class _FinanceLiveState extends State<FinanceLive> {
   String _range = 'Last 30 days';
@@ -60,7 +65,9 @@ class _FinanceLiveState extends State<FinanceLive> {
   @override
   Widget build(BuildContext context) {
     if (_error != null) {
-      return AppCard(child: EmptyState(_error!, icon: Icons.lock_outline_rounded));
+      return AppCard(
+        child: EmptyState(_error!, icon: Icons.lock_outline_rounded),
+      );
     }
     final d = _d;
     String m(String k) => d.isEmpty ? '—' : sfz(n(d[k]));
@@ -84,7 +91,11 @@ class _FinanceLiveState extends State<FinanceLive> {
               },
             ),
             const SizedBox(width: 10),
-            OutlineButtonBox(label: 'Refresh', icon: Icons.refresh_rounded, onTap: _load),
+            OutlineButtonBox(
+              label: 'Refresh',
+              icon: Icons.refresh_rounded,
+              onTap: _load,
+            ),
           ],
         ),
         const SizedBox(height: 14),
@@ -113,7 +124,8 @@ class _FinanceLiveState extends State<FinanceLive> {
             StatCard(
               label: 'Deposits Credited',
               value: m('deposits_sfz'),
-              change: '${d['deposits_count'] ?? 0} top-ups · ${m('deposits_pending_sfz')} waiting',
+              change:
+                  '${d['deposits_count'] ?? 0} top-ups · ${m('deposits_pending_sfz')} waiting',
               icon: Icons.add_card_rounded,
               color: AppColors.success,
               background: AppColors.successSoft,
@@ -137,7 +149,8 @@ class _FinanceLiveState extends State<FinanceLive> {
               children: [
                 const CardHeader(
                   title: 'Money Flow, Last 14 Days',
-                  subtitle: 'Deposits credited and Schatz transferred between users',
+                  subtitle:
+                      'Deposits credited and Schatz transferred between users',
                 ),
                 const SizedBox(height: 14),
                 SizedBox(
@@ -145,7 +158,10 @@ class _FinanceLiveState extends State<FinanceLive> {
                   child: _loading || daily.isEmpty
                       ? const Center(child: CircularProgressIndicator())
                       : LineChart(
-                          labels: [for (final x in daily) fmtDate(ts(x['day'])).substring(0, 6)],
+                          labels: [
+                            for (final x in daily)
+                              fmtDate(ts(x['day'])).substring(0, 6),
+                          ],
                           series: [
                             ChartSeries(
                               name: 'Deposits',
@@ -155,7 +171,9 @@ class _FinanceLiveState extends State<FinanceLive> {
                             ),
                             ChartSeries(
                               name: 'Transfers',
-                              values: [for (final x in daily) n(x['transfers'])],
+                              values: [
+                                for (final x in daily) n(x['transfers']),
+                              ],
                               color: AppColors.brand,
                             ),
                           ],
@@ -165,7 +183,13 @@ class _FinanceLiveState extends State<FinanceLive> {
                 const CardHeader(title: 'Purchases'),
                 const SizedBox(height: 8),
                 if (purchases.isEmpty)
-                  const Text('No purchases in this period.', style: TextStyle(fontSize: 12.5, color: AppColors.textMuted))
+                  const Text(
+                    'No purchases in this period.',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: AppColors.textMuted,
+                    ),
+                  )
                 else ...[
                   const TableHead(
                     cols: [
@@ -186,14 +210,37 @@ class _FinanceLiveState extends State<FinanceLive> {
                         Col('Failed', 14, align: TextAlign.right),
                       ],
                       cells: [
-                        Text(txnLabel('${p['type']}'), style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
-                        Text(str(p['currency']), style: const TextStyle(fontSize: 12)),
-                        Text('${p['count']}', textAlign: TextAlign.right, style: const TextStyle(fontSize: 12)),
-                        Text(amt(n(p['amount']), '${p['currency']}'), textAlign: TextAlign.right, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                        Text(
+                          txnLabel('${p['type']}'),
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        Text(
+                          str(p['currency']),
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                        Text(
+                          '${p['count']}',
+                          textAlign: TextAlign.right,
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                        Text(
+                          txnAmt(p),
+                          textAlign: TextAlign.right,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                         Text(
                           '${p['failed']}',
                           textAlign: TextAlign.right,
-                          style: TextStyle(fontSize: 12, color: n(p['failed']) > 0 ? AppColors.danger : null),
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: n(p['failed']) > 0 ? AppColors.danger : null,
+                          ),
                         ),
                       ],
                     ),

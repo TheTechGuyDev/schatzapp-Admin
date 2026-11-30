@@ -31,8 +31,9 @@ const rejectionReasons = {
   'age_mismatch': 'Age or date of birth does not match',
 };
 
-String _status(Json k) =>
-    k['status'] == 'pending' && k['escalated'] == true ? 'escalated' : '${k['status']}';
+String _status(Json k) => k['status'] == 'pending' && k['escalated'] == true
+    ? 'escalated'
+    : '${k['status']}';
 
 ChipKind _kind(String s) => switch (s) {
   'verified' => ChipKind.success,
@@ -89,8 +90,15 @@ class _KycPageState extends State<KycPage> {
       };
       if (!ok) return false;
       if (q.isEmpty) return true;
-      return [k['user_name'], k['first_name'], k['last_name'], k['email'], k['phone'], k['sfz_no'], k['id']]
-          .any((v) => '${v ?? ''}'.toLowerCase().contains(q));
+      return [
+        k['user_name'],
+        k['first_name'],
+        k['last_name'],
+        k['email'],
+        k['phone'],
+        k['sfz_no'],
+        k['id'],
+      ].any((v) => '${v ?? ''}'.toLowerCase().contains(q));
     }).toList();
   }
 
@@ -131,7 +139,8 @@ class _KycPageState extends State<KycPage> {
             StatCard(
               label: 'Verified',
               value: v('verified'),
-              change: '${(n(s['verified']) / total * 100).toStringAsFixed(0)}% of submissions',
+              change:
+                  '${(n(s['verified']) / total * 100).toStringAsFixed(0)}% of submissions',
               icon: Icons.verified_outlined,
               color: AppColors.success,
               background: AppColors.successSoft,
@@ -162,7 +171,11 @@ class _KycPageState extends State<KycPage> {
             tab: _tab,
             onTab: (i) => setState(() => _tab = i),
             toolbar: [
-              OutlineButtonBox(label: 'Refresh', icon: Icons.refresh_rounded, onTap: _load),
+              OutlineButtonBox(
+                label: 'Refresh',
+                icon: Icons.refresh_rounded,
+                onTap: _load,
+              ),
             ],
             filters: [
               SearchBox(
@@ -189,11 +202,17 @@ class _KycPageState extends State<KycPage> {
                     children: [
                       Avatar(name: str(k['user_name'], '?'), size: 30),
                       const SizedBox(width: 8),
-                      Expanded(child: TwoLine(str(k['user_name']), str(k['email'] ?? k['phone'], ''))),
+                      Expanded(
+                        child: TwoLine(
+                          str(k['user_name']),
+                          str(k['email'] ?? k['phone'], ''),
+                        ),
+                      ),
                     ],
                   ),
                   Text(
-                    '${str(k['first_name'], '')} ${str(k['last_name'], '')}'.trim(),
+                    '${str(k['first_name'], '')} ${str(k['last_name'], '')}'
+                        .trim(),
                     style: const TextStyle(fontSize: 12),
                   ),
                   Text(
@@ -219,12 +238,15 @@ class _KycPageState extends State<KycPage> {
             narrowRow: (i) => NarrowRow(
               leading: Avatar(name: str(rows[i]['user_name'], '?'), size: 34),
               title: str(rows[i]['user_name']),
-              subtitle: '${cap(str(rows[i]['id_type']).replaceAll('_', ' '))} · ${ago(ts(rows[i]['submitted_at'] ?? rows[i]['created_at']))}',
-              trailing: DotChip(cap(_status(rows[i])), kind: _kind(_status(rows[i]))),
+              subtitle:
+                  '${cap(str(rows[i]['id_type']).replaceAll('_', ' '))} · ${ago(ts(rows[i]['submitted_at'] ?? rows[i]['created_at']))}',
+              trailing: DotChip(
+                cap(_status(rows[i])),
+                kind: _kind(_status(rows[i])),
+              ),
             ),
             empty: _loading ? 'Loading…' : (_error ?? 'Nothing in this list.'),
-            footerNote:
-                'Documents open through links that expire after 5 minutes. Opening them and every decision are recorded.',
+            footerNote: 'Documents open through links that expire after 5 minutes. Opening them and every decision are recorded.',
           ),
           side: SideStack(
             children: [
@@ -233,7 +255,11 @@ class _KycPageState extends State<KycPage> {
                 centerTop: v('total'),
                 centerBottom: 'total',
                 items: [
-                  ('Pending', n(s['pending']) - n(s['escalated']), AppColors.warning),
+                  (
+                    'Pending',
+                    n(s['pending']) - n(s['escalated']),
+                    AppColors.warning,
+                  ),
                   ('Escalated', n(s['escalated']), AppColors.brand),
                   ('Verified', n(s['verified']), AppColors.success),
                   ('Rejected', n(s['rejected']), AppColors.danger),
@@ -330,9 +356,18 @@ class _ReviewDialogState extends State<_ReviewDialog> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.image_not_supported_outlined, color: AppColors.grey),
+                  const Icon(
+                    Icons.image_not_supported_outlined,
+                    color: AppColors.grey,
+                  ),
                   const SizedBox(height: 6),
-                  Text('$label not uploaded', style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+                  Text(
+                    '$label not uploaded',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
                 ],
               ),
             )
@@ -350,7 +385,10 @@ class _ReviewDialogState extends State<_ReviewDialog> {
                     url,
                     fit: BoxFit.cover,
                     errorBuilder: (_, _, _) => const Center(
-                      child: Text('Could not load', style: TextStyle(fontSize: 12)),
+                      child: Text(
+                        'Could not load',
+                        style: TextStyle(fontSize: 12),
+                      ),
                     ),
                   ),
                 ),
@@ -358,12 +396,18 @@ class _ReviewDialogState extends State<_ReviewDialog> {
                   left: 8,
                   bottom: 8,
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
                     decoration: BoxDecoration(
                       color: Colors.black54,
                       borderRadius: BorderRadius.circular(6),
                     ),
-                    child: Text(label, style: const TextStyle(fontSize: 11, color: Colors.white)),
+                    child: Text(
+                      label,
+                      style: const TextStyle(fontSize: 11, color: Colors.white),
+                    ),
                   ),
                 ),
               ],
@@ -378,7 +422,10 @@ class _ReviewDialogState extends State<_ReviewDialog> {
     final open = s['status'] == 'pending';
     final canDecide = AdminSession.instance.can('kyc.decide');
     final details = [
-      ('Name on ID', '${str(s['first_name'], '')} ${str(s['last_name'], '')}'.trim()),
+      (
+        'Name on ID',
+        '${str(s['first_name'], '')} ${str(s['last_name'], '')}'.trim(),
+      ),
       ('Account name', str(s['user_name'])),
       ('Date of birth', str(s['date_of_birth'])),
       ('Gender', cap(str(s['gender']))),
@@ -386,9 +433,12 @@ class _ReviewDialogState extends State<_ReviewDialog> {
       ('Country', str(s['country'])),
       (
         'Address',
-        [s['street_address'], s['city'], s['state'], s['postcode']]
-            .where((x) => x != null && '$x'.isNotEmpty)
-            .join(', '),
+        [
+          s['street_address'],
+          s['city'],
+          s['state'],
+          s['postcode'],
+        ].where((x) => x != null && '$x'.isNotEmpty).join(', '),
       ),
       ('Email', str(s['email'])),
       ('Phone', str(s['phone'])),
@@ -409,7 +459,12 @@ class _ReviewDialogState extends State<_ReviewDialog> {
                 children: [
                   Avatar(name: str(s['user_name'], '?'), size: 44),
                   const SizedBox(width: 12),
-                  Expanded(child: TwoLine(str(s['user_name']), '${str(s['sfz_no'], '')} · ${str(s['country'], '')}')),
+                  Expanded(
+                    child: TwoLine(
+                      str(s['user_name']),
+                      '${str(s['sfz_no'], '')} · ${str(s['country'], '')}',
+                    ),
+                  ),
                   DotChip(cap(st), kind: _kind(st)),
                   const SizedBox(width: 6),
                   IconButton(
@@ -422,7 +477,13 @@ class _ReviewDialogState extends State<_ReviewDialog> {
               Row(
                 children: [
                   const Expanded(
-                    child: Text('Documents', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
+                    child: Text(
+                      'Documents',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                   ),
                   if (docs == null)
                     OutlineButtonBox(
@@ -436,7 +497,10 @@ class _ReviewDialogState extends State<_ReviewDialog> {
               if (docs == null)
                 const Text(
                   'Documents are private. Opening them is recorded in the audit log.',
-                  style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: AppColors.textSecondary,
+                  ),
                 )
               else
                 TileGrid(
@@ -459,17 +523,27 @@ class _ReviewDialogState extends State<_ReviewDialog> {
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(d.$1, style: const TextStyle(fontSize: 11.5, color: AppColors.textSecondary)),
+                        Text(
+                          d.$1,
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
                         const SizedBox(height: 3),
                         SelectableText(
                           d.$2.isEmpty ? '—' : d.$2,
-                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ],
                     ),
                 ],
               ),
-              if (s['escalation_note'] != null || s['rejection_reason'] != null) ...[
+              if (s['escalation_note'] != null ||
+                  s['rejection_reason'] != null) ...[
                 const SizedBox(height: 16),
                 Container(
                   padding: const EdgeInsets.all(12),
@@ -494,7 +568,11 @@ class _ReviewDialogState extends State<_ReviewDialog> {
                 for (final r in rejectionReasons.entries)
                   CheckboxListTile(
                     value: _reasons.contains(r.key),
-                    onChanged: (v) => setState(() => v == true ? _reasons.add(r.key) : _reasons.remove(r.key)),
+                    onChanged: (v) => setState(
+                      () => v == true
+                          ? _reasons.add(r.key)
+                          : _reasons.remove(r.key),
+                    ),
                     dense: true,
                     contentPadding: EdgeInsets.zero,
                     controlAffinity: ListTileControlAffinity.leading,
@@ -513,12 +591,17 @@ class _ReviewDialogState extends State<_ReviewDialog> {
                   onChanged: (_) {
                     if (_error != null) setState(() => _error = null);
                   },
-                  decoration: fieldDecoration('What you checked, e.g. name and face match the ID, document in date'),
+                  decoration: fieldDecoration(
+                    'What you checked, e.g. name and face match the ID, document in date',
+                  ),
                 ),
               ],
               if (_error != null) ...[
                 const SizedBox(height: 8),
-                Text(_error!, style: const TextStyle(fontSize: 12, color: AppColors.danger)),
+                Text(
+                  _error!,
+                  style: const TextStyle(fontSize: 12, color: AppColors.danger),
+                ),
               ],
               const SizedBox(height: 16),
               Wrap(
@@ -541,7 +624,10 @@ class _ReviewDialogState extends State<_ReviewDialog> {
                         icon: Icons.outlined_flag_rounded,
                         onTap: _busy ? null : () => _decide('escalated'),
                       ),
-                    DangerButton(label: 'Reject', onTap: _busy ? null : () => _decide('rejected')),
+                    DangerButton(
+                      label: 'Reject',
+                      onTap: _busy ? null : () => _decide('rejected'),
+                    ),
                     PrimaryButton(
                       label: _busy ? 'Saving…' : 'Approve',
                       icon: Icons.check_rounded,

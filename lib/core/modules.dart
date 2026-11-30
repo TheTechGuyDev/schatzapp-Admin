@@ -224,6 +224,3 @@ AdminModule moduleFor(String location) => adminModules.firstWhere(
   (m) => location.startsWith(m.path),
   orElse: () => adminModules.first,
 );
-
-/// Counts shown as small badges on nav items (sample values for the UI phase).
-const Map<String, int> navBadges = {'notifications': 12};

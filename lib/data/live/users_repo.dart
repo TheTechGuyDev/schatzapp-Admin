@@ -5,7 +5,8 @@ import 'fmt.dart';
 
 typedef Json = Map<String, dynamic>;
 
-Json asJson(Object? v) => v is Map ? Map<String, dynamic>.from(v) : <String, dynamic>{};
+Json asJson(Object? v) =>
+    v is Map ? Map<String, dynamic>.from(v) : <String, dynamic>{};
 
 List<Json> asList(Object? v) =>
     v is List ? [for (final e in v) asJson(e)] : <Json>[];
@@ -67,8 +68,17 @@ class UsersRepo {
 
   SupabaseClient get _sb => Supabase.instance.client;
 
-  Future<List<AdminUser>> list() async =>
-      [for (final j in asList(await _sb.rpc('admin_users_list'))) userFromJson(j)];
+  Future<List<AdminUser>> list() async => [
+    for (final j in asList(await _sb.rpc('admin_users_list'))) userFromJson(j),
+  ];
+
+  /// Quick lookup for pickers (name, phone, username, email, account no.).
+  Future<List<AdminUser>> search(String q) async => [
+    for (final j in asList(
+      await _sb.rpc('admin_users_list', params: {'p_search': q, 'p_limit': 8}),
+    ))
+      userFromJson(j),
+  ];
 
   Future<Json> stats() async => asJson(await _sb.rpc('admin_users_stats'));
 
@@ -103,11 +113,9 @@ class UsersRepo {
 
   Future<int> revokeSessions(String id, String reason) async =>
       (await _sb.rpc(
-                'admin_user_revoke_sessions',
-                params: {'p_user': id, 'p_reason': reason},
-              )
-              as num?)
-          ?.toInt() ??
+        'admin_user_revoke_sessions',
+        params: {'p_user': id, 'p_reason': reason},
+      ) as num?)?.toInt() ??
       0;
 
   Future<void> unlockPin(String id, String reason) => _sb.rpc(

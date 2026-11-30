@@ -137,20 +137,19 @@ class AuditRepo {
   }) async {
     final r = Map<String, dynamic>.from(
       await _sb.rpc(
-            'admin_audit_list',
-            params: {
-              'p_scope': scope,
-              'p_module': module,
-              'p_status': status,
-              'p_admin': adminId,
-              'p_from': from?.toUtc().toIso8601String(),
-              'p_to': null,
-              'p_search': search,
-              'p_limit': limit,
-              'p_offset': offset,
-            },
-          )
-          as Map,
+        'admin_audit_list',
+        params: {
+          'p_scope': scope,
+          'p_module': module,
+          'p_status': status,
+          'p_admin': adminId,
+          'p_from': from?.toUtc().toIso8601String(),
+          'p_to': null,
+          'p_search': search,
+          'p_limit': limit,
+          'p_offset': offset,
+        },
+      ) as Map,
     );
     return AuditPage((r['total'] as num).toInt(), [
       for (final j in (r['rows'] as List))

@@ -523,6 +523,14 @@ class ActivityCard extends StatelessWidget {
             trailing: viewAll ? LinkText('View All', onTap: onViewAll) : null,
           ),
           const SizedBox(height: 6),
+          if (items.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 10),
+              child: Text(
+                'Nothing yet.',
+                style: TextStyle(fontSize: 12, color: AppColors.textMuted),
+              ),
+            ),
           for (final a in items)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 7),
@@ -581,13 +589,16 @@ class HelpCard extends StatelessWidget {
     return AppCard(
       padding: 16,
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          const Icon(Icons.info_outline_rounded, size: 18, color: AppColors.brand),
+          const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Need Help?',
+                  'Good to know',
                   style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 4),
@@ -600,11 +611,6 @@ class HelpCard extends StatelessWidget {
                 ),
               ],
             ),
-          ),
-          const SizedBox(width: 10),
-          const OutlineButtonBox(
-            label: 'View Guide',
-            icon: Icons.menu_book_outlined,
           ),
         ],
       ),
@@ -960,7 +966,7 @@ Future<T?> showSidePanel<T>(
 Future<String?> askReason(
   BuildContext context, {
   required String title,
-  required String message,
+  String message = '',
   String confirm = 'Confirm',
   bool danger = false,
   String hint = 'Reason (required, at least 10 characters)',
@@ -983,14 +989,16 @@ Future<String?> askReason(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  message,
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    color: AppColors.textSecondary,
+                if (message.isNotEmpty) ...[
+                  Text(
+                    message,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: AppColors.textSecondary,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 14),
+                  const SizedBox(height: 14),
+                ],
                 ...extra,
                 TextField(
                   controller: ctrl,
@@ -1264,9 +1272,9 @@ class BrandSwitch extends StatelessWidget {
   }
 }
 
-/// Little "Sample data" note shown on pages until the backend phase.
-class SampleNote extends StatelessWidget {
-  const SampleNote(this.text, {super.key});
+/// Small information note.
+class InfoNote extends StatelessWidget {
+  const InfoNote(this.text, {super.key});
 
   final String text;
 

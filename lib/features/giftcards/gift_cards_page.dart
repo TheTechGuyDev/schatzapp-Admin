@@ -90,8 +90,7 @@ class _GiftCardsPageState extends State<GiftCardsPage> {
     final r = await askReason(
       context,
       title: 'Show full gift card code',
-      message:
-          'Only reveal a code to help the rightful owner. This is recorded in the audit log.',
+      message: 'Only reveal a code to help the rightful owner. This is recorded in the audit log.',
       confirm: 'Show code',
     );
     if (r == null || !mounted) return;
@@ -152,7 +151,9 @@ class _GiftCardsPageState extends State<GiftCardsPage> {
     final open = g['status'] == 'unclaimed' || g['status'] == 'sent';
     showSidePanel<void>(
       context,
-      title: schatz ? 'Schatz Gift Card ••••${g['code_last4']}' : str(g['brand']),
+      title: schatz
+          ? 'Schatz Gift Card ••••${g['code_last4']}'
+          : str(g['brand']),
       subtitle: fmtDateTime(ts(g['created_at'])),
       body: (ctx) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -182,7 +183,10 @@ class _GiftCardsPageState extends State<GiftCardsPage> {
             title: 'Purchased',
             by: str(g['buyer']),
             time: fmtDateTime(ts(g['created_at'])),
-            last: g['redeemed_at'] == null && g['sent_at'] == null && g['status'] != 'expired',
+            last:
+                g['redeemed_at'] == null &&
+                g['sent_at'] == null &&
+                g['status'] != 'expired',
           ),
           if (g['sent_at'] != null)
             TimelineEntry(
@@ -216,7 +220,9 @@ class _GiftCardsPageState extends State<GiftCardsPage> {
             icon: Icons.account_tree_outlined,
             onTap: () {
               Navigator.of(ctx).pop();
-              context.go('/transactions/trace?ref=${Uri.encodeComponent('${g['txn_reference']}')}');
+              context.go(
+                '/transactions/trace?ref=${Uri.encodeComponent('${g['txn_reference']}')}',
+              );
             },
           ),
         if (schatz && canCode)
@@ -317,7 +323,11 @@ class _GiftCardsPageState extends State<GiftCardsPage> {
         _page = 1;
       }),
       toolbar: [
-        OutlineButtonBox(label: 'Refresh', icon: Icons.refresh_rounded, onTap: _load),
+        OutlineButtonBox(
+          label: 'Refresh',
+          icon: Icons.refresh_rounded,
+          onTap: _load,
+        ),
       ],
       filters: [
         SearchBox(
@@ -356,7 +366,9 @@ class _GiftCardsPageState extends State<GiftCardsPage> {
             Row(
               children: [
                 TintIcon(
-                  schatz ? Icons.card_giftcard_rounded : Icons.storefront_outlined,
+                  schatz
+                      ? Icons.card_giftcard_rounded
+                      : Icons.storefront_outlined,
                   schatz ? AppColors.pink : AppColors.info,
                   size: 30,
                 ),
@@ -376,18 +388,29 @@ class _GiftCardsPageState extends State<GiftCardsPage> {
             Text(
               amt(n(g['value']), str(g['currency'], '')),
               textAlign: TextAlign.right,
-              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+              ),
             ),
             Row(
               children: [
                 Avatar(name: str(g['buyer'], '?'), size: 26),
                 const SizedBox(width: 8),
-                Expanded(child: Text(str(g['buyer']), style: const TextStyle(fontSize: 12))),
+                Expanded(
+                  child: Text(
+                    str(g['buyer']),
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ),
               ],
             ),
             Text(
               schatz
-                  ? str(g['recipient'] ?? g['recipient_email'], cap(str(g['delivery'])))
+                  ? str(
+                      g['recipient'] ?? g['recipient_email'],
+                      cap(str(g['delivery'])),
+                    )
                   : str(g['owner']),
               style: const TextStyle(fontSize: 12),
             ),
@@ -395,8 +418,14 @@ class _GiftCardsPageState extends State<GiftCardsPage> {
               schatz ? str(g['redeemer']) : str(g['sent_to']),
               style: const TextStyle(fontSize: 12),
             ),
-            StatusChip(cap(str(g['status'])), kind: statusChip(str(g['status']))),
-            Text(fmtDate(ts(g['created_at'])), style: const TextStyle(fontSize: 11.5)),
+            StatusChip(
+              cap(str(g['status'])),
+              kind: statusChip(str(g['status'])),
+            ),
+            Text(
+              fmtDate(ts(g['created_at'])),
+              style: const TextStyle(fontSize: 11.5),
+            ),
           ],
       ],
       narrowRow: (i) => NarrowRow(
@@ -406,7 +435,8 @@ class _GiftCardsPageState extends State<GiftCardsPage> {
         ),
         title:
             '${schatz ? '••••${rows[i]['code_last4']}' : str(rows[i]['brand'])} · ${amt(n(rows[i]['value']), str(rows[i]['currency'], ''))}',
-        subtitle: '${str(rows[i]['buyer'])} · ${fmtDate(ts(rows[i]['created_at']))}',
+        subtitle:
+            '${str(rows[i]['buyer'])} · ${fmtDate(ts(rows[i]['created_at']))}',
         trailing: StatusChip(
           cap(str(rows[i]['status'])),
           kind: statusChip(str(rows[i]['status'])),
@@ -414,7 +444,10 @@ class _GiftCardsPageState extends State<GiftCardsPage> {
       ),
       empty: _loading
           ? 'Loading…'
-          : (_error ?? (schatz ? 'No Schatz gift cards here.' : 'No brand gift cards yet.')),
+          : (_error ??
+                (schatz
+                    ? 'No Schatz gift cards here.'
+                    : 'No brand gift cards yet.')),
       pageInfo: all.isEmpty
           ? 'No results'
           : 'Showing ${(page - 1) * _perPage + 1} to ${(page - 1) * _perPage + rows.length} of ${all.length} cards',

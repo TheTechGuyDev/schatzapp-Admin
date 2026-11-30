@@ -38,14 +38,12 @@ class AuditLogsPage extends StatefulWidget {
     ),
     'Users' => (Icons.manage_accounts_outlined, AppColors.teal),
     'KYC Verification' => (Icons.verified_outlined, AppColors.success),
-    'Wallets' || 'Transactions' || 'Deposits' => (
-      Icons.account_balance_wallet_outlined,
-      AppColors.warning,
-    ),
-    'Reports' || 'Finance' || 'Audit Logs' => (
-      Icons.insert_chart_outlined_rounded,
-      AppColors.info,
-    ),
+    'Wallets' ||
+    'Transactions' ||
+    'Deposits' => (Icons.account_balance_wallet_outlined, AppColors.warning),
+    'Reports' ||
+    'Finance' ||
+    'Audit Logs' => (Icons.insert_chart_outlined_rounded, AppColors.info),
     'System' => (Icons.dns_outlined, AppColors.textSecondary),
     _ => (Icons.assignment_outlined, AppColors.brand),
   };
@@ -170,7 +168,9 @@ class _AuditLogsPageState extends State<AuditLogsPage> {
         module: _module == 'All Modules' ? null : _module,
         status: _status == 'All Status' ? null : _status.toLowerCase(),
         adminId: _adminId.isEmpty ? null : _adminId,
-        from: _days == 0 ? null : DateTime.now().subtract(Duration(days: _days)),
+        from: _days == 0
+            ? null
+            : DateTime.now().subtract(Duration(days: _days)),
         search: _q,
         limit: limit,
         offset: offset,
@@ -444,10 +444,7 @@ class _AuditLogsPageState extends State<AuditLogsPage> {
     final admins = _stats?.admins ?? const <(String, String)>[];
     final adminLabel = _adminId.isEmpty
         ? 'All Admins'
-        : admins
-                  .where((a) => a.$1 == _adminId)
-                  .map((a) => a.$2)
-                  .firstOrNull ??
+        : admins.where((a) => a.$1 == _adminId).map((a) => a.$2).firstOrNull ??
               'All Admins';
     final from = (_page - 1) * _perPage;
     return TableCard(
@@ -559,7 +556,9 @@ class _AuditLogsPageState extends State<AuditLogsPage> {
             TintTag(l.module, _look(l).$2),
             TwoLine(
               l.description.isEmpty ? '—' : l.description,
-              l.reason == null || l.reason!.isEmpty ? '' : 'Reason: ${l.reason}',
+              l.reason == null || l.reason!.isEmpty
+                  ? ''
+                  : 'Reason: ${l.reason}',
               bold: false,
             ),
             TwoLine(l.ip.isEmpty ? '—' : l.ip, l.device, bold: false),

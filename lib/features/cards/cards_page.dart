@@ -71,8 +71,13 @@ class _CardsPageState extends State<CardsPage> {
       if (_tab == 1 && c['is_default'] != true) return false;
       if (_tab == 2 && c['account_status'] == 'active') return false;
       if (q.isEmpty) return true;
-      return [c['user'], c['email'], c['last4'], c['brand'], c['billing_name']]
-          .any((v) => '${v ?? ''}'.toLowerCase().contains(q));
+      return [
+        c['user'],
+        c['email'],
+        c['last4'],
+        c['brand'],
+        c['billing_name'],
+      ].any((v) => '${v ?? ''}'.toLowerCase().contains(q));
     }).toList();
   }
 
@@ -116,7 +121,11 @@ class _CardsPageState extends State<CardsPage> {
             ),
             StatCard(
               label: 'Default Cards',
-              value: _loading ? '—' : groupDigits(_all.where((c) => c['is_default'] == true).length),
+              value: _loading
+                  ? '—'
+                  : groupDigits(
+                      _all.where((c) => c['is_default'] == true).length,
+                    ),
               change: 'used first for top-ups',
               icon: Icons.star_outline_rounded,
               color: AppColors.info,
@@ -124,7 +133,11 @@ class _CardsPageState extends State<CardsPage> {
             ),
             StatCard(
               label: 'Owner Restricted',
-              value: _loading ? '—' : groupDigits(_all.where((c) => c['account_status'] != 'active').length),
+              value: _loading
+                  ? '—'
+                  : groupDigits(
+                      _all.where((c) => c['account_status'] != 'active').length,
+                    ),
               change: 'account not active',
               icon: Icons.lock_outline_rounded,
               color: AppColors.warning,
@@ -140,7 +153,11 @@ class _CardsPageState extends State<CardsPage> {
             tab: _tab,
             onTab: (i) => setState(() => _tab = i),
             toolbar: [
-              OutlineButtonBox(label: 'Refresh', icon: Icons.refresh_rounded, onTap: _load),
+              OutlineButtonBox(
+                label: 'Refresh',
+                icon: Icons.refresh_rounded,
+                onTap: _load,
+              ),
             ],
             filters: [
               SearchBox(
@@ -169,11 +186,17 @@ class _CardsPageState extends State<CardsPage> {
                         height: 22,
                         alignment: Alignment.center,
                         decoration: BoxDecoration(
-                          color: _brandColor(str(c['brand'], '')).withValues(alpha: 0.1),
+                          color: _brandColor(str(c['brand'], ''))
+                              .withValues(alpha: 0.1),
                           borderRadius: BorderRadius.circular(4),
                         ),
                         child: Text(
-                          str(c['brand'], '?').substring(0, str(c['brand'], '?').length.clamp(0, 4)).toUpperCase(),
+                          str(c['brand'], '?')
+                              .substring(
+                                0,
+                                str(c['brand'], '?').length.clamp(0, 4),
+                              )
+                              .toUpperCase(),
                           style: TextStyle(
                             fontSize: 8.5,
                             fontWeight: FontWeight.w800,
@@ -185,7 +208,9 @@ class _CardsPageState extends State<CardsPage> {
                       Expanded(
                         child: TwoLine(
                           '•••• ${str(c['last4'])}',
-                          c['is_default'] == true ? 'Default' : cap(str(c['brand'], '')),
+                          c['is_default'] == true
+                              ? 'Default'
+                              : cap(str(c['brand'], '')),
                         ),
                       ),
                     ],
@@ -194,30 +219,46 @@ class _CardsPageState extends State<CardsPage> {
                     children: [
                       Avatar(name: str(c['user'], '?'), size: 26),
                       const SizedBox(width: 8),
-                      Expanded(child: TwoLine(str(c['user']), str(c['email'], ''))),
+                      Expanded(
+                        child: TwoLine(str(c['user']), str(c['email'], '')),
+                      ),
                     ],
                   ),
-                  Text(str(c['billing_name']), style: const TextStyle(fontSize: 12)),
+                  Text(
+                    str(c['billing_name']),
+                    style: const TextStyle(fontSize: 12),
+                  ),
                   Text(
                     '${str(c['billing_city'], '')}${c['billing_city'] == null ? '' : ', '}${str(c['billing_country'])}',
                     style: const TextStyle(fontSize: 12),
                   ),
-                  Text(fmtDate(ts(c['created_at'])), style: const TextStyle(fontSize: 12)),
+                  Text(
+                    fmtDate(ts(c['created_at'])),
+                    style: const TextStyle(fontSize: 12),
+                  ),
                   StatusChip(
                     cap(str(c['account_status'])),
-                    kind: c['account_status'] == 'active' ? ChipKind.success : ChipKind.warning,
+                    kind: c['account_status'] == 'active'
+                        ? ChipKind.success
+                        : ChipKind.warning,
                   ),
                 ],
             ],
             narrowRow: (i) => NarrowRow(
-              leading: TintIcon(Icons.credit_card_rounded, _brandColor(str(rows[i]['brand'], ''))),
-              title: '${cap(str(rows[i]['brand'], ''))} •••• ${str(rows[i]['last4'])}',
+              leading: TintIcon(
+                Icons.credit_card_rounded,
+                _brandColor(str(rows[i]['brand'], '')),
+              ),
+              title:
+                  '${cap(str(rows[i]['brand'], ''))} •••• ${str(rows[i]['last4'])}',
               subtitle: str(rows[i]['user']),
-              trailing: Text(fmtDate(ts(rows[i]['created_at'])), style: const TextStyle(fontSize: 11)),
+              trailing: Text(
+                fmtDate(ts(rows[i]['created_at'])),
+                style: const TextStyle(fontSize: 11),
+              ),
             ),
             empty: _loading ? 'Loading…' : (_error ?? 'No saved cards.'),
-            footerNote:
-                'Full card numbers are never stored by SchatzApp. Tap a card to open its owner.',
+            footerNote: 'Full card numbers are never stored by SchatzApp. Tap a card to open its owner.',
           ),
           side: SideStack(
             children: [
@@ -230,7 +271,12 @@ class _CardsPageState extends State<CardsPage> {
                     (
                       e.key,
                       e.value,
-                      [AppColors.brand, AppColors.danger, AppColors.success, AppColors.info][i % 4],
+                      [
+                        AppColors.brand,
+                        AppColors.danger,
+                        AppColors.success,
+                        AppColors.info,
+                      ][i % 4],
                     ),
                 ],
               ),

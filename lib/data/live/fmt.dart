@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../theme/app_colors.dart';
 import '../../widgets/charts.dart' show groupDigits;
 import '../../widgets/ui.dart' show ChipKind;
-import '../sample_finance.dart' show MoneyKind;
+import '../money_kind.dart' show MoneyKind;
 
 /// Formatting helpers shared by the live screens.
 
@@ -18,8 +18,18 @@ String str(Object? v, [String empty = '—']) {
 }
 
 const _months = [
-  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
 ];
 
 String two(int v) => v.toString().padLeft(2, '0');
@@ -124,8 +134,11 @@ MoneyKind txnKind(String type) => switch (type) {
 };
 
 ChipKind statusChip(String s) => switch (s) {
-  'success' || 'completed' || 'approved' || 'verified' || 'redeemed' =>
-    ChipKind.success,
+  'success' ||
+  'completed' ||
+  'approved' ||
+  'verified' ||
+  'redeemed' => ChipKind.success,
   'pending' || 'sent' || 'unclaimed' => ChipKind.warning,
   'failed' || 'rejected' || 'reversed' || 'expired' => ChipKind.danger,
   _ => ChipKind.neutral,
@@ -138,3 +151,28 @@ const walletBlockLabels = {
   'giftcards': 'Gift card purchases',
   'airtime': 'Airtime & data purchases',
 };
+
+/// Amount of a ledger entry in the right unit. Transfers, refunds and
+/// adjustments are Schatz even when the app labels them with the local
+/// currency; purchases are in the provider's currency, and failed ones
+/// show the Schatz that was charged and refunded.
+String txnAmt(Map t) {
+  final type = '${t['type']}';
+  final a = n(t['amount']);
+  final meta = t['metadata'] is Map ? t['metadata'] as Map : const {};
+  final schatzType = const {
+    'send_money_out',
+    'send_money_in',
+    'schatz_transfer_out',
+    'schatz_transfer_in',
+    'refund',
+    'adjustment',
+    'topup',
+    'schatz_purchase',
+  }.contains(type);
+  if (a == 0 && meta['schatzAmount'] != null) {
+    return sfz(n(meta['schatzAmount']));
+  }
+  if (schatzType || '${t['currency']}'.toUpperCase() == 'SCHATZ') return sfz(a);
+  return amt(a, '${t['currency']}');
+}

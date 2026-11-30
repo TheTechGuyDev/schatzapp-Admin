@@ -6,7 +6,7 @@ import '../../data/live/admin_repo.dart' show friendlyError;
 import '../../data/live/fmt.dart';
 import '../../data/live/money_repo.dart';
 import '../../data/live/users_repo.dart' show Json, asJson, asList;
-import '../../data/sample_finance.dart' show MoneyKind;
+import '../../data/money_kind.dart' show MoneyKind;
 import '../../theme/app_colors.dart';
 import '../../widgets/avatar.dart';
 import '../../widgets/charts.dart' show groupDigits;
@@ -27,9 +27,10 @@ class DepositsPage extends StatefulWidget {
 }
 
 String _label(Json t) => switch ('${t['status']}') {
-  'pending' => t['first_approved_by'] == null
-      ? 'Awaiting confirmation'
-      : 'Awaiting 2nd approval',
+  'pending' =>
+    t['first_approved_by'] == null
+        ? 'Awaiting confirmation'
+        : 'Awaiting 2nd approval',
   'completed' => 'Successful',
   'rejected' => 'Rejected',
   _ => cap('${t['status']}'),
@@ -88,8 +89,14 @@ class _DepositsPageState extends State<DepositsPage> {
       };
       if (!ok) return false;
       if (q.isEmpty) return true;
-      return [t['reference'], t['user_name'], t['email'], t['sfz_no'], t['account_no'], t['phone']]
-          .any((v) => '${v ?? ''}'.toLowerCase().contains(q));
+      return [
+        t['reference'],
+        t['user_name'],
+        t['email'],
+        t['sfz_no'],
+        t['account_no'],
+        t['phone'],
+      ].any((v) => '${v ?? ''}'.toLowerCase().contains(q));
     }).toList();
   }
 
@@ -134,13 +141,15 @@ class _DepositsPageState extends State<DepositsPage> {
   void _open(Json t) {
     final label = _label(t);
     final me = AdminSession.instance.userId;
-    final canAct = t['status'] == 'pending' &&
+    final canAct =
+        t['status'] == 'pending' &&
         AdminSession.instance.can('deposits.approve');
     final iConfirmed = t['first_approved_by'] == me;
     showSidePanel<void>(
       context,
       title: str(t['reference']),
-      subtitle: '${cap(str(t['method']).replaceAll('_', ' '))} top-up by ${str(t['user_name'])}',
+      subtitle:
+          '${cap(str(t['method']).replaceAll('_', ' '))} top-up by ${str(t['user_name'])}',
       body: (ctx) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -211,7 +220,9 @@ class _DepositsPageState extends State<DepositsPage> {
               by: str(t['decided_name'], 'Before approvals were required'),
               time: fmtDateTime(ts(t['decided_at'] ?? t['created_at'])),
               note: t['decision_note'] as String?,
-              color: t['status'] == 'completed' ? AppColors.success : AppColors.danger,
+              color: t['status'] == 'completed'
+                  ? AppColors.success
+                  : AppColors.danger,
               last: true,
             ),
           if (canAct && iConfirmed) ...[
@@ -330,7 +341,11 @@ class _DepositsPageState extends State<DepositsPage> {
               _page = 1;
             }),
             toolbar: [
-              OutlineButtonBox(label: 'Refresh', icon: Icons.refresh_rounded, onTap: _load),
+              OutlineButtonBox(
+                label: 'Refresh',
+                icon: Icons.refresh_rounded,
+                onTap: _load,
+              ),
             ],
             filters: [
               SearchBox(
@@ -367,12 +382,19 @@ class _DepositsPageState extends State<DepositsPage> {
                     children: [
                       Avatar(name: str(t['user_name'], '?'), size: 26),
                       const SizedBox(width: 8),
-                      Expanded(child: TwoLine(str(t['user_name']), str(t['sfz_no'], ''))),
+                      Expanded(
+                        child: TwoLine(
+                          str(t['user_name']),
+                          str(t['sfz_no'], ''),
+                        ),
+                      ),
                     ],
                   ),
                   TintTag(
                     cap(str(t['method']).replaceAll('_', ' ')),
-                    t['method'] == 'bank_transfer' ? AppColors.info : AppColors.brand,
+                    t['method'] == 'bank_transfer'
+                        ? AppColors.info
+                        : AppColors.brand,
                   ),
                   Text(
                     sfz(n(t['amount_schatz'])),
@@ -383,14 +405,22 @@ class _DepositsPageState extends State<DepositsPage> {
                     ),
                   ),
                   StatusChip(_label(t), kind: _kind(_label(t))),
-                  Text(ago(ts(t['created_at'])), style: const TextStyle(fontSize: 11.5)),
+                  Text(
+                    ago(ts(t['created_at'])),
+                    style: const TextStyle(fontSize: 11.5),
+                  ),
                 ],
             ],
             narrowRow: (i) => NarrowRow(
               leading: Avatar(name: str(rows[i]['user_name'], '?'), size: 36),
-              title: '${str(rows[i]['user_name'])} · ${sfz(n(rows[i]['amount_schatz']))}',
-              subtitle: '${cap(str(rows[i]['method']).replaceAll('_', ' '))} · ${rows[i]['reference']}',
-              trailing: StatusChip(_label(rows[i]), kind: _kind(_label(rows[i]))),
+              title:
+                  '${str(rows[i]['user_name'])} · ${sfz(n(rows[i]['amount_schatz']))}',
+              subtitle:
+                  '${cap(str(rows[i]['method']).replaceAll('_', ' '))} · ${rows[i]['reference']}',
+              trailing: StatusChip(
+                _label(rows[i]),
+                kind: _kind(_label(rows[i])),
+              ),
             ),
             empty: _loading ? 'Loading…' : (_error ?? 'No top-ups here.'),
             footerNote:
@@ -421,14 +451,19 @@ class _DepositsPageState extends State<DepositsPage> {
                     InfoLine('Bank', str(bank['bank_name'])),
                     InfoLine(
                       'Account / IBAN',
-                      iban.length > 4 ? '•••• ${iban.substring(iban.length - 4)}' : str(iban),
+                      iban.length > 4
+                          ? '•••• ${iban.substring(iban.length - 4)}'
+                          : str(iban),
                     ),
                     InfoLine('Currency', str(bank['currency'])),
                     InfoLine('Last changed', fmtDate(ts(bank['updated_at']))),
                     const SizedBox(height: 6),
                     const Text(
                       'Changing this account needs two Super Admins. That approval flow arrives with Phase 6.',
-                      style: TextStyle(fontSize: 11.5, color: AppColors.textMuted),
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: AppColors.textMuted,
+                      ),
                     ),
                   ],
                 ),
@@ -436,11 +471,16 @@ class _DepositsPageState extends State<DepositsPage> {
               const SizedBox(height: 18),
               DonutCard(
                 title: 'Credited by Method',
-                centerTop: sfz(byMethod.values.fold<double>(0, (a, b) => a + b)).replaceAll('.00', ''),
+                centerTop: sfz(byMethod.values.fold<double>(0, (a, b) => a + b))
+                    .replaceAll('.00', ''),
                 centerBottom: 'all time',
                 items: [
                   for (final (i, e) in byMethod.entries.indexed)
-                    (e.key, e.value, [AppColors.info, AppColors.brand, AppColors.pink][i % 3]),
+                    (
+                      e.key,
+                      e.value,
+                      [AppColors.info, AppColors.brand, AppColors.pink][i % 3],
+                    ),
                 ],
               ),
             ],
