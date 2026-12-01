@@ -175,6 +175,13 @@ class OpsRepo {
       asList(await _sb.rpc('admin_report_history'));
   Future<Json> fundsFlow(int days) => _j('admin_funds_flow', {'p_days': days});
 
+  // Country money analytics.
+  Future<List<Json>> countryStats() async =>
+      asList(await _sb.rpc('admin_country_stats'));
+  Future<Json> countryDetail(String code) =>
+      _j('admin_country_detail', {'p_code': code});
+  Future<Json> moneyFlow() => _j('admin_money_flow');
+
   // ── Super Admin approvals ──
   Future<Json> approvals() => _j('admin_approvals_list');
 

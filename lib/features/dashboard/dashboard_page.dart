@@ -10,6 +10,7 @@ import '../../theme/app_colors.dart';
 import '../../widgets/avatar.dart';
 import '../../widgets/charts.dart';
 import '../../widgets/kit.dart';
+import '../../widgets/live_kit.dart' show DetailFrame;
 import '../../widgets/page_body.dart';
 import '../../widgets/table.dart';
 import '../../widgets/ui.dart';
@@ -172,12 +173,19 @@ class _DashboardPageState extends State<DashboardPage> {
           ],
         ),
         const SizedBox(height: 18),
+        if (AdminSession.instance.can('finance.view')) ...[
+          const _MoneyFlow(),
+          const SizedBox(height: 18),
+        ],
         ResponsiveRow(
           flex: const [8, 4],
           gap: 18,
           breakAt: 960,
           children: [
-            _Countries(d: _d),
+            if (AdminSession.instance.can('finance.view'))
+              const _Countries()
+            else
+              _CountriesBasic(d: _d),
             _Alerts(d: _d),
           ],
         ),
@@ -909,15 +917,580 @@ class _Attention extends StatelessWidget {
   }
 }
 
+// Compact Schatz amount, e.g. "SFZ 1.2M", "SFZ 328.1K".
+String _sfzShort(num v) {
+  final a = v.abs();
+  String body;
+  if (a >= 1000000000) {
+    body = '${(v / 1000000000).toStringAsFixed(1)}B';
+  } else if (a >= 1000000) {
+    body = '${(v / 1000000).toStringAsFixed(1)}M';
+  } else if (a >= 1000) {
+    body = '${(v / 1000).toStringAsFixed(1)}K';
+  } else {
+    body = dec(v, 0);
+  }
+  return 'SFZ $body';
+}
+
 class _Countries extends StatefulWidget {
-  const _Countries({required this.d});
-  final Json d;
+  const _Countries();
 
   @override
   State<_Countries> createState() => _CountriesState();
 }
 
 class _CountriesState extends State<_Countries> {
+  String _q = '';
+  bool _all = false;
+  bool _loading = true;
+  List<Json> _data = const [];
+  static const _collapsed = 8;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final d = await OpsRepo.instance.countryStats();
+      if (mounted) setState(() { _data = d; _loading = false; });
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  void _open(Json c) {
+    showDialog<void>(
+      context: context,
+      builder: (_) => _CountryDetail(code: str(c['code']), name: str(c['name'])),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final all = _data
+        .where(
+          (c) =>
+              _q.isEmpty ||
+              str(c['name']).toLowerCase().contains(_q.toLowerCase()),
+        )
+        .toList();
+    final searching = _q.isNotEmpty;
+    final rows = (searching || _all) ? all : all.take(_collapsed).toList();
+    final hidden = all.length - rows.length;
+    const cols = [
+      Col('Country', 26),
+      Col('Active', 13, align: TextAlign.right),
+      Col('Inactive', 13, align: TextAlign.right),
+      Col('Total', 12, align: TextAlign.right),
+      Col('Balance', 24, align: TextAlign.right),
+      Col('', 4, align: TextAlign.right),
+    ];
+    return AppCard(
+      padding: 18,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: CardHeader(
+                  title: 'Users by Country',
+                  subtitle: 'Ranked by active users · tap a country for details',
+                ),
+              ),
+              SearchBox(
+                hint: 'Search country',
+                width: 200,
+                onChanged: (q) => setState(() => _q = q.trim()),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (_loading)
+            const Padding(
+              padding: EdgeInsets.all(28),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else ...[
+            const TableHead(cols: cols),
+            for (final c in rows)
+              InkWell(
+                onTap: () => _open(c),
+                borderRadius: BorderRadius.circular(8),
+                child: TableLine(
+                  cols: cols,
+                  cells: [
+                    TwoLine(str(c['name']), str(c['dial'], '')),
+                    Text(
+                      groupDigits(n(c['active'])),
+                      textAlign: TextAlign.right,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: AppColors.success,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    Text(
+                      groupDigits(n(c['inactive'])),
+                      textAlign: TextAlign.right,
+                      style: const TextStyle(fontSize: 12.5),
+                    ),
+                    Text(
+                      groupDigits(n(c['total'])),
+                      textAlign: TextAlign.right,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    Text(
+                      _sfzShort(n(c['balance'])),
+                      textAlign: TextAlign.right,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: AppColors.brand,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const Icon(
+                      Icons.chevron_right_rounded,
+                      size: 18,
+                      color: AppColors.textSecondary,
+                    ),
+                  ],
+                ),
+              ),
+            if (rows.isEmpty)
+              const EmptyState(
+                'No country matches.',
+                icon: Icons.public_off_rounded,
+              ),
+            if (!searching && (hidden > 0 || _all)) ...[
+              const SizedBox(height: 6),
+              InkWell(
+                onTap: () => setState(() => _all = !_all),
+                borderRadius: BorderRadius.circular(8),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        _all ? 'Show less' : 'See more ($hidden)',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.brand,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Icon(
+                        _all
+                            ? Icons.keyboard_arrow_up_rounded
+                            : Icons.keyboard_arrow_down_rounded,
+                        size: 18,
+                        color: AppColors.brand,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+// ── One country: funds flow + users ─────────────────────────────────────────
+class _CountryDetail extends StatefulWidget {
+  const _CountryDetail({required this.code, required this.name});
+  final String code;
+  final String name;
+
+  @override
+  State<_CountryDetail> createState() => _CountryDetailState();
+}
+
+class _CountryDetailState extends State<_CountryDetail> {
+  bool _loading = true;
+  Json _d = {};
+  int _period = 0; // 0 month, 1 week, 2 day
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final d = await OpsRepo.instance.countryDetail(widget.code);
+      if (mounted) setState(() { _d = d; _loading = false; });
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final totals = asJson(_d['totals']);
+    final prev = asJson(_d['prev_month']);
+    final series = asList(
+      _d[const ['monthly', 'weekly', 'daily'][_period]],
+    );
+    final users = asList(_d['users']);
+    return DetailFrame(
+      title: widget.name,
+      subtitle: 'Funds flow and users',
+      loading: _loading,
+      children: [
+        Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            _tile('Balance held', _sfzShort(n(totals['balance'])), AppColors.brand),
+            _tile('Total in', _sfzShort(n(totals['in'])), AppColors.success),
+            _tile('Total out', _sfzShort(n(totals['out'])), AppColors.danger),
+            _tile('Net', _sfzShort(n(totals['net'])), AppColors.text),
+            _tile('Users', groupDigits(n(totals['users'])), AppColors.textSecondary),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'Last month: in ${_sfzShort(n(prev['in']))} · out ${_sfzShort(n(prev['out']))}',
+          style: const TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
+        ),
+        const SizedBox(height: 16),
+        Row(
+          children: [
+            const Expanded(
+              child: Text(
+                'Money in and out',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+              ),
+            ),
+            _seg('Month', 0),
+            _seg('Week', 1),
+            _seg('Day', 2),
+          ],
+        ),
+        const SizedBox(height: 10),
+        const TableHead(
+          cols: [
+            Col('Period', 40),
+            Col('In', 30, align: TextAlign.right),
+            Col('Out', 30, align: TextAlign.right),
+          ],
+        ),
+        for (final s in series)
+          if (n(s['in']) != 0 || n(s['out']) != 0)
+            TableLine(
+              cols: const [
+                Col('Period', 40),
+                Col('In', 30, align: TextAlign.right),
+                Col('Out', 30, align: TextAlign.right),
+              ],
+              cells: [
+                Text(str(s['period']), style: const TextStyle(fontSize: 12.5)),
+                Text(
+                  _sfzShort(n(s['in'])),
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(fontSize: 12.5, color: AppColors.success),
+                ),
+                Text(
+                  _sfzShort(n(s['out'])),
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(fontSize: 12.5, color: AppColors.danger),
+                ),
+              ],
+            ),
+        const SizedBox(height: 18),
+        Text(
+          'Users (${users.length})',
+          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 10),
+        for (final u in users)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(
+              children: [
+                Avatar(name: str(u['name'], '?'), size: 32),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        str(u['name'], 'Unnamed'),
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      Text(
+                        str(u['phone'], ''),
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                TintTag(
+                  u['active'] == true ? 'Active' : 'Inactive',
+                  u['active'] == true
+                      ? AppColors.success
+                      : AppColors.grey,
+                ),
+                const SizedBox(width: 10),
+                Text(
+                  _sfzShort(n(u['balance'])),
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.brand,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        if (users.isEmpty && !_loading)
+          const EmptyState('No users yet.', icon: Icons.person_off_rounded),
+      ],
+    );
+  }
+
+  Widget _tile(String label, String value, Color color) => Container(
+    width: 150,
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      color: AppColors.hover,
+      borderRadius: BorderRadius.circular(10),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(fontSize: 11.5, color: AppColors.textSecondary),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          value,
+          style: TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w700,
+            color: color,
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Widget _seg(String label, int i) {
+    final on = _period == i;
+    return Padding(
+      padding: const EdgeInsets.only(left: 6),
+      child: InkWell(
+        onTap: () => setState(() => _period = i),
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: BoxDecoration(
+            color: on ? AppColors.brand : AppColors.hover,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: on ? Colors.white : AppColors.textSecondary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ── Whole SchatzApp money flow ──────────────────────────────────────────────
+class _MoneyFlow extends StatefulWidget {
+  const _MoneyFlow();
+
+  @override
+  State<_MoneyFlow> createState() => _MoneyFlowState();
+}
+
+class _MoneyFlowState extends State<_MoneyFlow> {
+  bool _loading = true;
+  Json _d = {};
+  int _period = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final d = await OpsRepo.instance.moneyFlow();
+      if (mounted) setState(() { _d = d; _loading = false; });
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final totals = asJson(_d['totals']);
+    final series = asList(
+      _d[const ['monthly', 'weekly', 'daily'][_period]],
+    );
+    return AppCard(
+      padding: 18,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const CardHeader(
+            title: 'SchatzApp Money Flow',
+            subtitle: 'All funds in and out across the app',
+          ),
+          const SizedBox(height: 12),
+          if (_loading)
+            const Padding(
+              padding: EdgeInsets.all(28),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else ...[
+            Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: [
+                _tile('Total in', _sfzShort(n(totals['in'])), AppColors.success),
+                _tile('Total out', _sfzShort(n(totals['out'])), AppColors.danger),
+                _tile('Net', _sfzShort(n(totals['net'])), AppColors.text),
+                _tile('Held balance', _sfzShort(n(totals['balance'])), AppColors.brand),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'In and out over time',
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                _seg('Month', 0),
+                _seg('Week', 1),
+                _seg('Day', 2),
+              ],
+            ),
+            const SizedBox(height: 10),
+            const TableHead(
+              cols: [
+                Col('Period', 40),
+                Col('In', 30, align: TextAlign.right),
+                Col('Out', 30, align: TextAlign.right),
+              ],
+            ),
+            for (final s in series)
+              if (n(s['in']) != 0 || n(s['out']) != 0)
+                TableLine(
+                  cols: const [
+                    Col('Period', 40),
+                    Col('In', 30, align: TextAlign.right),
+                    Col('Out', 30, align: TextAlign.right),
+                  ],
+                  cells: [
+                    Text(str(s['period']), style: const TextStyle(fontSize: 12.5)),
+                    Text(
+                      _sfzShort(n(s['in'])),
+                      textAlign: TextAlign.right,
+                      style: const TextStyle(fontSize: 12.5, color: AppColors.success),
+                    ),
+                    Text(
+                      _sfzShort(n(s['out'])),
+                      textAlign: TextAlign.right,
+                      style: const TextStyle(fontSize: 12.5, color: AppColors.danger),
+                    ),
+                  ],
+                ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _tile(String label, String value, Color color) => Container(
+    width: 160,
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      color: AppColors.hover,
+      borderRadius: BorderRadius.circular(10),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(fontSize: 11.5, color: AppColors.textSecondary),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          value,
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: color),
+        ),
+      ],
+    ),
+  );
+
+  Widget _seg(String label, int i) {
+    final on = _period == i;
+    return Padding(
+      padding: const EdgeInsets.only(left: 6),
+      child: InkWell(
+        onTap: () => setState(() => _period = i),
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: BoxDecoration(
+            color: on ? AppColors.brand : AppColors.hover,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: on ? Colors.white : AppColors.textSecondary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+// Country table for roles without finance.view: counts only, no balances.
+class _CountriesBasic extends StatefulWidget {
+  const _CountriesBasic({required this.d});
+  final Json d;
+
+  @override
+  State<_CountriesBasic> createState() => _CountriesBasicState();
+}
+
+class _CountriesBasicState extends State<_CountriesBasic> {
   String _q = '';
   bool _all = false;
   static const _collapsed = 8;
@@ -931,8 +1504,6 @@ class _CountriesState extends State<_Countries> {
               str(c['name']).toLowerCase().contains(_q.toLowerCase()),
         )
         .toList();
-    // Show every country, but keep the card short until "See more" is tapped.
-    // A search always shows all matches.
     final searching = _q.isNotEmpty;
     final rows = (searching || _all) ? all : all.take(_collapsed).toList();
     final hidden = all.length - rows.length;
@@ -982,10 +1553,7 @@ class _CountriesState extends State<_Countries> {
                 Text(
                   groupDigits(n(c['active'])),
                   textAlign: TextAlign.right,
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    color: AppColors.success,
-                  ),
+                  style: const TextStyle(fontSize: 12.5, color: AppColors.success),
                 ),
                 Text(
                   groupDigits(n(c['inactive'])),
