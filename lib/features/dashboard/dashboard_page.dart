@@ -919,16 +919,23 @@ class _Countries extends StatefulWidget {
 
 class _CountriesState extends State<_Countries> {
   String _q = '';
+  bool _all = false;
+  static const _collapsed = 8;
 
   @override
   Widget build(BuildContext context) {
-    final rows = asList(widget.d['countries'])
+    final all = asList(widget.d['countries'])
         .where(
           (c) =>
               _q.isEmpty ||
               str(c['name']).toLowerCase().contains(_q.toLowerCase()),
         )
         .toList();
+    // Show every country, but keep the card short until "See more" is tapped.
+    // A search always shows all matches.
+    final searching = _q.isNotEmpty;
+    final rows = (searching || _all) ? all : all.take(_collapsed).toList();
+    final hidden = all.length - rows.length;
     const cols = [
       Col('Country', 28),
       Col('Users', 14, align: TextAlign.right),
@@ -1005,6 +1012,37 @@ class _CountriesState extends State<_Countries> {
               'No country matches.',
               icon: Icons.public_off_rounded,
             ),
+          if (!searching && (hidden > 0 || _all)) ...[
+            const SizedBox(height: 6),
+            InkWell(
+              onTap: () => setState(() => _all = !_all),
+              borderRadius: BorderRadius.circular(8),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      _all ? 'Show less' : 'See more ($hidden)',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.brand,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Icon(
+                      _all
+                          ? Icons.keyboard_arrow_up_rounded
+                          : Icons.keyboard_arrow_down_rounded,
+                      size: 18,
+                      color: AppColors.brand,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );
