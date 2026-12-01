@@ -1120,7 +1120,8 @@ class _CountryDetail extends StatefulWidget {
 class _CountryDetailState extends State<_CountryDetail> {
   bool _loading = true;
   Json _d = {};
-  int _period = 0; // 0 month, 1 week, 2 day
+  int _period = 0; // 0 month, 1 week, 2 day, 3 year
+  String _uq = '';
 
   @override
   void initState() {
@@ -1142,9 +1143,15 @@ class _CountryDetailState extends State<_CountryDetail> {
     final totals = asJson(_d['totals']);
     final prev = asJson(_d['prev_month']);
     final series = asList(
-      _d[const ['monthly', 'weekly', 'daily'][_period]],
+      _d[const ['monthly', 'weekly', 'daily', 'yearly'][_period]],
     );
-    final users = asList(_d['users']);
+    final allUsers = asList(_d['users']);
+    final users = allUsers.where((u) {
+      if (_uq.isEmpty) return true;
+      final q = _uq.toLowerCase();
+      return str(u['name']).toLowerCase().contains(q) ||
+          str(u['phone']).toLowerCase().contains(q);
+    }).toList();
     return DetailFrame(
       title: widget.name,
       subtitle: 'Funds flow and users',
@@ -1211,9 +1218,20 @@ class _CountryDetailState extends State<_CountryDetail> {
               ],
             ),
         const SizedBox(height: 18),
-        Text(
-          'Users (${users.length})',
-          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Users (${users.length})',
+                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+              ),
+            ),
+            SearchBox(
+              hint: 'Search name or phone',
+              width: 220,
+              onChanged: (q) => setState(() => _uq = q.trim()),
+            ),
+          ],
         ),
         const SizedBox(height: 10),
         for (final u in users)
@@ -1263,7 +1281,10 @@ class _CountryDetailState extends State<_CountryDetail> {
             ),
           ),
         if (users.isEmpty && !_loading)
-          const EmptyState('No users yet.', icon: Icons.person_off_rounded),
+          EmptyState(
+            _uq.isEmpty ? 'No users yet.' : 'No matching users.',
+            icon: Icons.person_off_rounded,
+          ),
       ],
     );
   }
@@ -1354,7 +1375,7 @@ class _MoneyFlowState extends State<_MoneyFlow> {
   Widget build(BuildContext context) {
     final totals = asJson(_d['totals']);
     final series = asList(
-      _d[const ['monthly', 'weekly', 'daily'][_period]],
+      _d[const ['monthly', 'weekly', 'daily', 'yearly'][_period]],
     );
     return AppCard(
       padding: 18,
@@ -1394,6 +1415,7 @@ class _MoneyFlowState extends State<_MoneyFlow> {
                 _seg('Month', 0),
                 _seg('Week', 1),
                 _seg('Day', 2),
+                _seg('Year', 3),
               ],
             ),
             const SizedBox(height: 10),
