@@ -5,6 +5,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../core/breakpoints.dart';
 import '../../core/router.dart';
+import 'onboarding_page.dart';
 import '../../core/session.dart';
 import '../../theme/app_colors.dart';
 import '../../widgets/ui.dart';
@@ -199,6 +200,8 @@ class _LoginPageState extends State<LoginPage> {
 
   @override
   Widget build(BuildContext context) {
+    // New admins: details and Super Admin approval come first.
+    if (_s.stage == AuthStage.onboarding) return const OnboardingPage();
     final phone = Breakpoints.of(context) == ScreenSize.phone;
     final wide = MediaQuery.sizeOf(context).width >= 1000;
     final stage = _s.stage;

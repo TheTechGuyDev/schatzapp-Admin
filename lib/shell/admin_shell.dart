@@ -326,7 +326,8 @@ const _waitingLabels = {
   'disputes': ('New or escalated disputes', '/disputes'),
   'support': ('Open support tickets', '/support'),
   'moderation': ('Reported messages', '/moderation'),
-  'requests': ('Name change requests', '/requests'),
+  'chats': ('Support chats waiting', '/chats'),
+  'roles': ('New admins to approve', '/roles'),
 };
 
 /// Bell: total of items waiting for an admin, with a menu to jump to them.

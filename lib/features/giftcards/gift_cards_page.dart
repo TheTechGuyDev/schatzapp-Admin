@@ -147,7 +147,8 @@ class _GiftCardsPageState extends State<GiftCardsPage> {
 
   void _open(Json g) {
     final schatz = _kind == 0;
-    final canCode = AdminSession.instance.can('giftcards.unloaded');
+    // Showing or voiding a code: Super Admin only.
+    final canCode = AdminSession.instance.isSuper;
     final open = g['status'] == 'unclaimed' || g['status'] == 'sent';
     showSidePanel<void>(
       context,
@@ -214,7 +215,8 @@ class _GiftCardsPageState extends State<GiftCardsPage> {
         ],
       ),
       actions: (ctx) => [
-        if (schatz && g['txn_reference'] != null)
+        if (schatz && g['txn_reference'] != null &&
+            AdminSession.instance.can('transactions.trace'))
           OutlineButtonBox(
             label: 'Trace',
             icon: Icons.account_tree_outlined,

@@ -6,7 +6,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../settings/approvals.dart';
 
+import '../../core/nav_counts.dart';
 import '../../core/session.dart';
+import '../../data/live/fmt.dart' show cap;
+import '../../widgets/file_pick.dart' show openUrl;
 import '../../data/live/admin_repo.dart';
 import '../../theme/app_colors.dart';
 import '../../widgets/avatar.dart';
@@ -470,31 +473,174 @@ class _RolesPageState extends State<RolesPage> {
     );
   }
 
+  /// Details panel for one admin. Super Admins also see the ID card,
+  /// selfie and signature sent at onboarding, and approve or reject them.
+  Future<void> _profile(AdminAccount a) async {
+    Map<String, dynamic> p;
+    try {
+      p = await _repo.profile(a.userId);
+    } catch (e) {
+      if (mounted) toast(context, friendlyError(e));
+      return;
+    }
+    final urls = await Future.wait([
+      _repo.onboardingFileUrl(p['id_card_path'] as String?),
+      _repo.onboardingFileUrl(p['selfie_path'] as String?),
+      _repo.onboardingFileUrl(p['signature_path'] as String?),
+    ]);
+    if (!mounted) return;
+    String t(Object? v) => v == null || '$v'.isEmpty ? '—' : '$v';
+    String d(Object? v) {
+      final x = DateTime.tryParse('${v ?? ''}')?.toLocal();
+      return x == null ? '—' : '${x.day}/${x.month}/${x.year} ${x.hour.toString().padLeft(2, '0')}:${x.minute.toString().padLeft(2, '0')}';
+    }
+
+    final ob = '${p['onboarding_status'] ?? 'approved'}';
+    final canDecide = _me.isSuper && ob == 'submitted';
+    Widget pic(String label, String? url) => Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.navText)),
+            const SizedBox(height: 6),
+            if (url == null)
+              const Text('Not sent', style: TextStyle(fontSize: 12.5, color: AppColors.textMuted))
+            else
+              InkWell(
+                onTap: () => openUrl(url),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: Container(
+                    color: AppColors.background,
+                    constraints: const BoxConstraints(maxHeight: 220),
+                    child: Image.network(
+                      url,
+                      fit: BoxFit.contain,
+                      webHtmlElementStrategy: WebHtmlElementStrategy.fallback,
+                      errorBuilder: (_, _, _) => const Padding(
+                        padding: EdgeInsets.all(14),
+                        child: Text('Open file', style: TextStyle(color: AppColors.brand, decoration: TextDecoration.underline)),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ]),
+        );
+    final decided = await showSidePanel<bool>(
+      context,
+      title: '${p['full_name']}',
+      subtitle: '${p['email']}',
+      body: (_) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const PanelSection('Account'),
+        InfoLine('Roles', t(p['roles'])),
+        InfoLine('Status', cap('${p['status']}')),
+        InfoLine('Authenticator', p['mfa'] == true ? 'Set up' : 'Not set up'),
+        InfoLine('Invited by', t(p['invited_by'])),
+        InfoLine('Added', d(p['created_at'])),
+        InfoLine('Last active', d(p['last_active_at'])),
+        const PanelSection('Onboarding'),
+        InfoLine(
+          'Approval',
+          switch (ob) {
+            'needed' => 'Details not sent yet',
+            'submitted' => 'Waiting for a Super Admin',
+            'rejected' => 'Rejected: ${t(p['onboarding_note'])}',
+            _ => 'Approved',
+          },
+        ),
+        InfoLine('Legal name', t(p['legal_name'])),
+        InfoLine('Phone number', t(p['phone'])),
+        InfoLine('Address', t(p['address'])),
+        InfoLine('Sent', d(p['submitted_at'])),
+        if (p['reviewed_by'] != null) InfoLine('Reviewed', '${p['reviewed_by']} · ${d(p['reviewed_at'])}'),
+        if (_me.isSuper) ...[
+          const PanelSection('Documents'),
+          pic('ID card', urls[0]),
+          pic('Selfie', urls[1]),
+          pic('Signature', urls[2]),
+        ],
+      ]),
+      actions: canDecide
+          ? (ctx) => [
+                DangerButton(label: 'Reject', onTap: () => Navigator.pop(ctx, false)),
+                PrimaryButton(label: 'Approve', icon: Icons.verified_user_outlined, onTap: () => Navigator.pop(ctx, true)),
+              ]
+          : null,
+    );
+    if (decided == null || !mounted) return;
+    final reason = await askReason(
+      context,
+      title: decided ? 'Approve ${a.name}' : 'Reject ${a.name}\'s details',
+      message: decided
+          ? '${a.name} gets access to their roles at once.'
+          : '${a.name} sees your reason and can send their details again.',
+      confirm: decided ? 'Approve' : 'Reject',
+      danger: !decided,
+    );
+    if (reason == null) return;
+    await _do(() => _repo.decideOnboarding(a.userId, decided, reason), decided ? 'Admin approved' : 'Details rejected');
+    NavCounts.instance.refresh();
+  }
+
   Future<void> _adminAction(AdminAccount a, String v) async {
     switch (v) {
       case 'role':
-        final options = _roles
-            .where((r) => !r.isSuper && r.active && r.id != a.roleId)
-            .toList();
+        final options = _roles.where((r) => !r.isSuper && r.active).toList();
         if (options.isEmpty) return;
-        var to = options.first.id;
+        final picked = <String>[
+          ...a.allRoleIds.where((id) => options.any((o) => o.id == id)),
+        ];
         final r = await askReason(
           context,
-          title: 'Change role',
-          message: '${a.name} is ${a.roleName}.',
-          confirm: 'Change role',
+          title: 'Roles for ${a.name}',
+          message:
+              'Tick one or more roles. ${a.name} gets every page and action '
+              'of all ticked roles. The first one ticked is the main role.',
+          confirm: 'Save roles',
           extra: [
             StatefulBuilder(
-              builder: (ctx, set) => FieldBlock(
-                'New role',
-                _roleDropdown(options, to, (x) => set(() => to = x)),
+              builder: (ctx, set) => SizedBox(
+                height: 300,
+                child: ListView(
+                  children: [
+                    for (final o in options)
+                      CheckboxListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        controlAffinity: ListTileControlAffinity.leading,
+                        activeColor: AppColors.brand,
+                        value: picked.contains(o.id),
+                        title: Text(
+                          o.name,
+                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                        ),
+                        subtitle: o.description.isEmpty
+                            ? null
+                            : Text(o.description, style: const TextStyle(fontSize: 11.5)),
+                        onChanged: (v) => set(() {
+                          if (v == true) {
+                            if (!picked.contains(o.id)) picked.add(o.id);
+                          } else {
+                            picked.remove(o.id);
+                          }
+                        }),
+                      ),
+                  ],
+                ),
               ),
             ),
+            const SizedBox(height: 10),
           ],
         );
         if (r != null) {
-          await _do(() => _repo.changeRole(a.userId, to, r), 'Role changed');
+          if (picked.isEmpty) {
+            if (mounted) toast(context, 'Pick at least one role');
+            return;
+          }
+          await _do(() => _repo.setRoles(a.userId, picked, r), 'Roles saved');
         }
+      case 'profile' || 'review':
+        await _profile(a);
       case 'disable' || 'enable':
         final r = await askReason(
           context,
@@ -901,14 +1047,23 @@ class _RolesPageState extends State<RolesPage> {
               ],
             ),
             TintTag(a.roleName, a.isSuper ? AppColors.brand : AppColors.info),
-            StatusChip(
-              a.status[0].toUpperCase() + a.status.substring(1),
-              kind: switch (a.status) {
-                'active' => ChipKind.success,
-                'invited' => ChipKind.warning,
-                _ => ChipKind.danger,
-              },
-            ),
+            a.onboarding != 'approved' && a.status != 'disabled'
+                ? StatusChip(
+                    switch (a.onboarding) {
+                      'submitted' => 'Awaiting approval',
+                      'rejected' => 'Rejected',
+                      _ => a.status == 'invited' ? 'Invited' : 'Details needed',
+                    },
+                    kind: a.onboarding == 'rejected' ? ChipKind.danger : ChipKind.warning,
+                  )
+                : StatusChip(
+                    a.status[0].toUpperCase() + a.status.substring(1),
+                    kind: switch (a.status) {
+                      'active' => ChipKind.success,
+                      'invited' => ChipKind.warning,
+                      _ => ChipKind.danger,
+                    },
+                  ),
             Text(_ago(a.lastActive), style: const TextStyle(fontSize: 12)),
             Row(
               children: [
@@ -928,7 +1083,10 @@ class _RolesPageState extends State<RolesPage> {
                 ? const SizedBox()
                 : RowMenu(
                     items: [
-                      if (!a.isSuper) ('role', 'Change role', false),
+                      ('profile', 'View details', false),
+                      if (_me.isSuper && a.onboarding == 'submitted')
+                        ('review', 'Review and approve', false),
+                      if (!a.isSuper) ('role', 'Change roles', false),
                       if (a.status == 'invited')
                         ('resend', 'Resend invite', false),
                       if (!a.isSuper && a.mfa)
@@ -954,6 +1112,7 @@ class _RolesPageState extends State<RolesPage> {
                   ),
           ],
       ],
+      onRowTap: (i) => _profile(rows[i]),
       narrowRow: (i) => NarrowRow(
         leading: Avatar(name: rows[i].name, size: 36),
         title: rows[i].name,

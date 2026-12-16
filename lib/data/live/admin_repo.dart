@@ -46,6 +46,8 @@ class AdminAccount {
       roleName = '${j['role_name']}',
       isSuper = j['is_super'] == true,
       mfa = j['mfa'] == true,
+      onboarding = '${j['onboarding'] ?? 'approved'}',
+      extraRoleIds = [for (final x in (j['extra_role_ids'] as List? ?? const [])) '$x'],
       lastActive = DateTime.tryParse('${j['last_active_at'] ?? ''}')?.toLocal();
 
   final String userId;
@@ -56,7 +58,15 @@ class AdminAccount {
   final String roleName;
   final bool isSuper;
   final bool mfa;
+
+  /// needed | submitted | approved | rejected
+  final String onboarding;
+
+  /// Roles besides the main one ([roleId]).
+  final List<String> extraRoleIds;
   final DateTime? lastActive;
+
+  List<String> get allRoleIds => [roleId, ...extraRoleIds.where((x) => x != roleId)];
 }
 
 /// Admin accounts, roles and permissions. Every call is checked again by the
@@ -124,6 +134,36 @@ class AdminRepo {
         'admin_change_role',
         params: {'p_user': userId, 'p_role': roleId, 'p_reason': reason},
       );
+
+  /// One or more roles; the first is the main role.
+  Future<void> setRoles(String userId, List<String> roleIds, String reason) =>
+      _sb.rpc(
+        'admin_set_roles',
+        params: {'p_user': userId, 'p_roles': roleIds, 'p_reason': reason},
+      );
+
+  /// One admin's full profile (details sent at onboarding included).
+  Future<Map<String, dynamic>> profile(String userId) async =>
+      Map<String, dynamic>.from(
+        await _sb.rpc('admin_profile_get', params: {'p_user': userId}) as Map,
+      );
+
+  /// Super Admin approves or rejects a new admin's details.
+  Future<void> decideOnboarding(String userId, bool approve, String reason) =>
+      _sb.rpc(
+        'admin_onboarding_decide',
+        params: {'p_user': userId, 'p_approve': approve, 'p_reason': reason},
+      );
+
+  /// Short-lived link to a private onboarding file (Super Admin only).
+  Future<String?> onboardingFileUrl(String? path) async {
+    if (path == null || path.isEmpty) return null;
+    try {
+      return await _sb.storage.from('admin-onboarding').createSignedUrl(path, 600);
+    } catch (_) {
+      return null;
+    }
+  }
 
   Future<void> setStatus(String userId, String status, String reason) =>
       _sb.rpc(

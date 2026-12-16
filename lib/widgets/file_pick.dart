@@ -4,11 +4,13 @@ import 'dart:js_interop';
 import 'package:web/web.dart' as web;
 
 /// Opens the browser's file chooser and returns (name, bytes), or null.
-Future<(String, List<int>)?> pickFile({String accept = 'image/*,.pdf'}) {
+/// With [capture] ('user' for the front camera) phones open the camera.
+Future<(String, List<int>)?> pickFile({String accept = 'image/*,.pdf', String? capture}) {
   final done = Completer<(String, List<int>)?>();
   final input = web.HTMLInputElement()
     ..type = 'file'
     ..accept = accept;
+  if (capture != null) input.setAttribute('capture', capture);
   input.onchange = ((web.Event _) {
     final f = input.files?.item(0);
     if (f == null) {

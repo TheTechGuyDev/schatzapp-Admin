@@ -26,6 +26,10 @@ enum AuthStage {
   /// Password accepted: must enter the 6-digit code.
   verifyMfa,
 
+  /// New admin (passed MFA) who must send their details, or is waiting for
+  /// a Super Admin to approve them.
+  onboarding,
+
   /// Signed in with MFA (aal2) as an active admin.
   ready,
 }
@@ -78,6 +82,10 @@ class AdminSession extends ChangeNotifier {
   String role = '';
   bool isSuper = false;
   Set<String> permissions = {};
+
+  /// needed | submitted | approved | rejected
+  String onboarding = 'approved';
+  String? onboardingNote;
 
   bool _needsPassword = false;
   bool _mustChange = false;
@@ -174,6 +182,8 @@ class AdminSession extends ChangeNotifier {
     role = '${me['role_name'] ?? ''}';
     isSuper = me['is_super'] == true;
     _mustChange = me['must_change_password'] == true;
+    onboarding = '${me['onboarding'] ?? 'approved'}';
+    onboardingNote = me['onboarding_note'] as String?;
 
     if (_needsPassword) {
       _set(AuthStage.setPassword);
@@ -191,6 +201,12 @@ class AdminSession extends ChangeNotifier {
       // now (they have passed MFA, so the change is allowed).
       if (_mustChange) {
         _set(AuthStage.setPassword);
+        return;
+      }
+      // New admins send their details and wait for a Super Admin.
+      if (!isSuper && onboarding != 'approved') {
+        permissions = {};
+        _set(AuthStage.onboarding);
         return;
       }
       permissions = {

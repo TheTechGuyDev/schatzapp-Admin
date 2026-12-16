@@ -823,13 +823,6 @@ class _Attention extends StatelessWidget {
         AppColors.danger,
       ),
       (
-        'names',
-        'Name change requests',
-        Icons.badge_outlined,
-        '/requests',
-        AppColors.warning,
-      ),
-      (
         'stuck',
         'Purchases stuck in pending',
         Icons.hourglass_bottom_rounded,

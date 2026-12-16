@@ -562,12 +562,40 @@ class _ComposerState extends State<_Composer> {
                   'Country',
                   DropdownButtonFormField<String>(
                     initialValue: _country,
+                    isExpanded: true,
                     decoration: fieldDecoration('Choose country'),
                     items: [
                       for (final c in widget.countries)
                         DropdownMenuItem(
                           value: '${c['code']}',
-                          child: Text('${c['name']} (${c['dial']})'),
+                          // Users in the country, with those active in the
+                          // last 2 months on the right.
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  '${c['name']} (${c['dial']})',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Text(
+                                '${groupDigits(n(c['active']))} active',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: AppColors.success,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              Text(
+                                ' / ${groupDigits(n(c['users']))}',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: AppColors.textMuted,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                     ],
                     onChanged: (v) => setState(() => _country = v),

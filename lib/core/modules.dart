@@ -7,12 +7,12 @@ import '../features/disputes/disputes_page.dart';
 import '../features/moderation/moderation_page.dart';
 import '../features/notifications/notifications_page.dart';
 import '../features/reports/reports_page.dart';
-import '../features/requests/requests_page.dart';
 import '../features/roles/roles_page.dart';
 import '../features/settings/settings_page.dart';
 import '../features/support/support_page.dart';
 import '../features/airtime/airtime_page.dart';
 import '../features/cards/cards_page.dart';
+import '../features/chats/support_chats_page.dart';
 import '../features/giftcards/gift_cards_page.dart';
 import '../features/kyc/kyc_page.dart';
 import '../features/transactions/transactions_page.dart';
@@ -156,6 +156,15 @@ final List<AdminModule> adminModules = [
     builder: (_) => const DisputesPage(),
   ),
   AdminModule(
+    id: 'chats',
+    label: 'Support Chats',
+    subtitle: 'Chat with users who contact support from the app',
+    icon: Icons.forum_outlined,
+    section: NavSection.support,
+    permission: 'chats.view',
+    builder: (_) => const SupportChatsPage(),
+  ),
+  AdminModule(
     id: 'support',
     label: 'Support Tickets',
     subtitle: 'Manage and resolve customer support requests',
@@ -172,15 +181,6 @@ final List<AdminModule> adminModules = [
     section: NavSection.support,
     permission: 'moderation.view',
     builder: (_) => const ModerationPage(),
-  ),
-  AdminModule(
-    id: 'requests',
-    label: 'Account Requests',
-    subtitle: 'Name changes, unsupported countries and account closures',
-    icon: Icons.how_to_reg_outlined,
-    section: NavSection.support,
-    permission: 'requests.view',
-    builder: (_) => const RequestsPage(),
   ),
   AdminModule(
     id: 'notifications',
