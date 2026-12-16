@@ -80,6 +80,7 @@ class AdminSession extends ChangeNotifier {
   Set<String> permissions = {};
 
   bool _needsPassword = false;
+  bool _mustChange = false;
   DateTime _lastActive = DateTime.now();
 
   static const _kSignedInAt = 'schatz_admin_signed_in_at';
@@ -172,6 +173,7 @@ class AdminSession extends ChangeNotifier {
     email = '${me['email'] ?? ''}';
     role = '${me['role_name'] ?? ''}';
     isSuper = me['is_super'] == true;
+    _mustChange = me['must_change_password'] == true;
 
     if (_needsPassword) {
       _set(AuthStage.setPassword);
@@ -183,6 +185,12 @@ class AdminSession extends ChangeNotifier {
       if (_expired()) {
         message = 'Your session ended. Please sign in again.';
         await signOut(event: 'idle_timeout');
+        return;
+      }
+      // A Super Admin set a temporary password: make them choose a new one
+      // now (they have passed MFA, so the change is allowed).
+      if (_mustChange) {
+        _set(AuthStage.setPassword);
         return;
       }
       permissions = {
@@ -228,6 +236,13 @@ class AdminSession extends ChangeNotifier {
       return e.message;
     }
     _needsPassword = false;
+    // Clear the forced-change flag once the new password is set.
+    if (_mustChange) {
+      try {
+        await _sb.rpc('admin_clear_must_change');
+      } catch (_) {}
+      _mustChange = false;
+    }
     // Remove the token from the address bar.
     web.window.history.replaceState(null, '', web.window.location.pathname);
     await refresh();

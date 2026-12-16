@@ -1,3 +1,6 @@
+import 'dart:math';
+
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -431,6 +434,42 @@ class _RolesPageState extends State<RolesPage> {
     );
   }
 
+  /// Builds a strong, easy-to-read temporary password.
+  String _genTempPassword() {
+    const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz';
+    const digits = '23456789';
+    const symbols = '!@#\$%&*?';
+    final all = letters + digits + symbols;
+    final r = Random.secure();
+    final chars = <String>[
+      letters[r.nextInt(letters.length)],
+      digits[r.nextInt(digits.length)],
+      symbols[r.nextInt(symbols.length)],
+      for (var i = 0; i < 11; i++) all[r.nextInt(all.length)],
+    ]..shuffle(r);
+    return chars.join();
+  }
+
+  Future<void> _resetPassword(AdminAccount a) async {
+    final temp = _genTempPassword();
+    final reason = await askReason(
+      context,
+      title: 'Reset password',
+      message:
+          '${a.name} will sign in with this temporary password, then be asked '
+          'to set a new one. Share it with them over a trusted channel.',
+      confirm: 'Set temporary password',
+      extra: [
+        FieldBlock('Temporary password', _TempPasswordField(value: temp)),
+      ],
+    );
+    if (reason == null) return;
+    await _do(
+      () => _repo.resetPassword(a.userId, temp, reason),
+      'Temporary password set for ${a.name}',
+    );
+  }
+
   Future<void> _adminAction(AdminAccount a, String v) async {
     switch (v) {
       case 'role':
@@ -489,6 +528,8 @@ class _RolesPageState extends State<RolesPage> {
         if (r != null) {
           await _do(() => _repo.resetMfa(a.userId, r), 'Authenticator reset');
         }
+      case 'reset_pw':
+        await _resetPassword(a);
       case 'resend':
         await _do(() => _repo.resendInvite(a.userId), 'Invite sent again');
       case 'promote':
@@ -892,6 +933,8 @@ class _RolesPageState extends State<RolesPage> {
                         ('resend', 'Resend invite', false),
                       if (!a.isSuper && a.mfa)
                         ('reset', 'Reset authenticator', false),
+                      if (_me.isSuper && a.status != 'invited')
+                        ('reset_pw', 'Reset password', false),
                       if (!a.isSuper && _me.isSuper && a.status == 'active')
                         (
                           'promote',
@@ -931,6 +974,58 @@ class _RolesPageState extends State<RolesPage> {
       tabs: _tabs,
       tab: _tab,
       onTab: (i) => setState(() => _tab = i),
+    );
+  }
+}
+
+/// Read-only temporary password with a copy button, shown in the reset dialog.
+class _TempPasswordField extends StatefulWidget {
+  const _TempPasswordField({required this.value});
+
+  final String value;
+
+  @override
+  State<_TempPasswordField> createState() => _TempPasswordFieldState();
+}
+
+class _TempPasswordFieldState extends State<_TempPasswordField> {
+  bool _copied = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+      decoration: BoxDecoration(
+        color: AppColors.card,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: SelectableText(
+              widget.value,
+              style: const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0.5,
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+          TextButton.icon(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: widget.value));
+              if (mounted) setState(() => _copied = true);
+            },
+            icon: Icon(
+              _copied ? Icons.check_rounded : Icons.copy_rounded,
+              size: 16,
+            ),
+            label: Text(_copied ? 'Copied' : 'Copy'),
+          ),
+        ],
+      ),
     );
   }
 }

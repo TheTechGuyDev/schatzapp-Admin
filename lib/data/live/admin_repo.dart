@@ -150,6 +150,20 @@ class AdminRepo {
   Future<void> resetMfa(String userId, String reason) =>
       _fn({'action': 'reset_mfa', 'user_id': userId, 'reason': reason});
 
+  /// Super Admin sets a temporary password for another admin/staff member.
+  Future<void> resetPassword(String userId, String tempPassword, String reason) =>
+      _sb.rpc(
+        'admin_reset_member_password',
+        params: {
+          'p_user': userId,
+          'p_temp': tempPassword,
+          'p_reason': reason,
+        },
+      );
+
+  /// Clears the signed-in member's "must change password" flag.
+  Future<void> clearMustChange() => _sb.rpc('admin_clear_must_change');
+
   Future<void> _fn(Map<String, dynamic> body) async {
     try {
       final r = await _sb.functions.invoke('admin-users', body: body);
