@@ -36,7 +36,7 @@ jobs:
         run: >
           flutter build web --wasm --release
           --no-web-resources-cdn
-          --base-href "/${{ github.event.repository.name }}/"
+          --base-href "/"
 
       - uses: actions/configure-pages@v5
 
